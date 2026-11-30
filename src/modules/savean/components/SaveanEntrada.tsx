@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useSavean } from '../context/SaveanContext';
-import { ChevronLeft, ChevronRight, Check, Plus, Trash2, Search, ClipboardList, Beef, Leaf, Ban } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Check, Plus, Trash2, Search, ClipboardList, Beef, Leaf, Ban, Printer } from 'lucide-react';
 
 const API_URL = (import.meta.env as any).VITE_API_URL || 'http://localhost:3000/api';
 
@@ -861,7 +861,14 @@ function Step3({ data, onChange, onBack, onSubmit, cargando, esCargaCarnica, pas
 }
 
 // ─── Pantalla de éxito ────────────────────────────────────────────────────────
-function PantallaExito({ numero, emailEnviado, onNuevo }: { numero: string; emailEnviado: boolean; onNuevo: () => void }) {
+function PantallaExito({
+  numero, emailEnviado, onNuevo, onImprimir,
+}: {
+  numero: string;
+  emailEnviado: boolean;
+  onNuevo: () => void;
+  onImprimir?: () => void;
+}) {
   return (
     <div className="text-center space-y-5 py-8">
       <div className="w-16 h-16 bg-green-100 rounded-full flex items-center justify-center mx-auto">
@@ -875,9 +882,20 @@ function PantallaExito({ numero, emailEnviado, onNuevo }: { numero: string; emai
         ? <p className="text-sm text-gray-600">Se envió el PDF al correo del conductor.</p>
         : <p className="text-sm text-gray-500">El conductor puede solicitar la copia en <strong>agenciacalidadsanjuan.com.ar</strong></p>
       }
-      <button onClick={onNuevo} className={btnPrimary + ' mx-auto'}>
-        <Plus size={15} />Nuevo ingreso
-      </button>
+      <div className="flex flex-col sm:flex-row gap-3 justify-center">
+        {onImprimir && (
+          <button
+            onClick={onImprimir}
+            className="flex items-center gap-2 px-5 py-2.5 bg-orange-500 hover:bg-orange-600 text-white text-sm font-semibold rounded-xl transition shadow-sm"
+          >
+            <Printer size={15} />
+            Imprimir acta
+          </button>
+        )}
+        <button onClick={onNuevo} className={btnPrimary + ' mx-auto sm:mx-0'}>
+          <Plus size={15} />Nuevo ingreso
+        </button>
+      </div>
     </div>
   );
 }
@@ -1605,7 +1623,132 @@ function ActaNoPago({ onVolver }: { onVolver: () => void }) {
     finally { setCargando(false); }
   };
 
-  if (exito) return <PantallaExito numero={exito} emailEnviado={Boolean(emailChofer.trim())} onNuevo={onVolver} />;
+  const imprimirActa = () => {
+    if (!exito) return;
+    const fechaHora = new Date().toLocaleString('es-AR', {
+      day: '2-digit', month: '2-digit', year: 'numeric',
+      hour: '2-digit', minute: '2-digit',
+    });
+
+    const copiaHtml = (titulo: string) => `
+      <div class="copia">
+        <div class="header">
+          <div class="header-left">
+            <div class="org">AGENCIA DE CALIDAD SAN JUAN</div>
+            <div class="sistema">Sistema SAVEAN — Control Fitozoosanitario</div>
+          </div>
+          <div class="header-right">
+            <div class="acta-label">ACTA N°</div>
+            <div class="acta-num">${exito}</div>
+          </div>
+        </div>
+        <div class="titulo">ACTA DE CONSTATACIÓN — NO PAGO DE ARANCEL FITOSANITARIO</div>
+        <div class="copy-label">${titulo}</div>
+
+        <div class="grid2">
+          <div class="campo"><span class="lbl">Fecha y hora</span><span class="val">${fechaHora}</span></div>
+          <div class="campo"><span class="lbl">Puesto de control</span><span class="val">${actaControl}</span></div>
+          <div class="campo"><span class="lbl">Localidad</span><span class="val">${localidad}, ${departamento}, San Juan</span></div>
+          <div class="campo"><span class="lbl">Tipo de vehículo</span><span class="val">${tipoVehiculo === 'camion' ? 'Camión' : tipoVehiculo === 'colectivo' ? 'Colectivo' : 'Auto'}</span></div>
+        </div>
+
+        <div class="seccion">DATOS DEL INTERESADO</div>
+        <div class="grid2">
+          <div class="campo"><span class="lbl">Apellido y nombre</span><span class="val">${interesadoNombre}</span></div>
+          <div class="campo"><span class="lbl">DNI</span><span class="val">${interesadoDni}</span></div>
+          <div class="campo"><span class="lbl">Domicilio</span><span class="val">${interesadoDomicilio}</span></div>
+          <div class="campo"><span class="lbl">Localidad</span><span class="val">${interesadoLocalidad}, ${interesadoProvincia}</span></div>
+        </div>
+
+        <div class="seccion">DATOS DEL VEHÍCULO</div>
+        <div class="grid3">
+          <div class="campo"><span class="lbl">Vehículo</span><span class="val">${vehiculo}</span></div>
+          <div class="campo"><span class="lbl">Chasis N°</span><span class="val">${chasis}</span></div>
+          <div class="campo"><span class="lbl">Acoplado</span><span class="val">${acoplado || '—'}</span></div>
+          <div class="campo"><span class="lbl">Procedente de</span><span class="val">${procedenteDe}</span></div>
+          <div class="campo"><span class="lbl">Destino</span><span class="val">${destino}</span></div>
+          <div class="campo"><span class="lbl">Chofer</span><span class="val">${chofer}</span></div>
+        </div>
+
+        <div class="declaracion">
+          <div class="seccion" style="margin-bottom:6px">DECLARACIÓN</div>
+          <p>${buildDeclaracion(exito).replace(/\n/g, '<br/>')}</p>
+        </div>
+
+        <div class="monto-box">
+          <span class="monto-lbl">MONTO ADEUDADO</span>
+          <span class="monto-val">$ ${Number(monto).toLocaleString('es-AR')}</span>
+          <span class="monto-res">Res. 11028/25</span>
+        </div>
+
+        <div class="firmas">
+          <div class="firma"><div class="firma-line"></div><div class="firma-label">Firma del Inspector</div></div>
+          <div class="firma"><div class="firma-line"></div><div class="firma-label">Firma y aclaración del Interesado</div></div>
+          <div class="firma"><div class="firma-line"></div><div class="firma-label">Aclaración del Inspector</div></div>
+        </div>
+      </div>`;
+
+    const html = `<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8"/>
+  <title>Acta No Pago ${exito}</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: Arial, sans-serif; font-size: 10px; color: #111; background: #fff; }
+    .copia { padding: 14px 18px; }
+    .header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 8px; }
+    .org { font-size: 13px; font-weight: 800; color: #1a1a1a; letter-spacing: .02em; }
+    .sistema { font-size: 9px; color: #555; margin-top: 2px; }
+    .header-right { text-align: right; }
+    .acta-label { font-size: 8px; color: #888; text-transform: uppercase; letter-spacing: .08em; }
+    .acta-num { font-size: 20px; font-weight: 900; color: #c2410c; letter-spacing: .05em; }
+    .titulo { text-align: center; font-size: 10.5px; font-weight: 700; text-transform: uppercase;
+              letter-spacing: .04em; border-top: 2px solid #c2410c; border-bottom: 1px solid #e5e7eb;
+              padding: 5px 0; margin-bottom: 6px; }
+    .copy-label { text-align: center; font-size: 8px; color: #888; font-style: italic; margin-bottom: 8px; }
+    .seccion { font-size: 8px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em;
+               color: #374151; background: #f3f4f6; padding: 3px 6px; margin: 8px 0 4px; }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; padding: 0 4px; }
+    .grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px 10px; padding: 0 4px; }
+    .campo { display: flex; flex-direction: column; }
+    .lbl { font-size: 7.5px; color: #6b7280; text-transform: uppercase; letter-spacing: .05em; }
+    .val { font-size: 10px; font-weight: 600; color: #111; border-bottom: 1px solid #d1d5db;
+           padding-bottom: 1px; min-height: 14px; }
+    .declaracion { background: #fff7ed; border: 1px solid #fed7aa; border-radius: 5px;
+                   padding: 8px 10px; margin: 8px 4px 0; font-size: 9.5px; line-height: 1.5; }
+    .monto-box { display: flex; align-items: center; gap: 10px; margin: 10px 4px 0;
+                 background: #fef2f2; border: 2px solid #fca5a5; border-radius: 6px;
+                 padding: 8px 14px; }
+    .monto-lbl { font-size: 8px; font-weight: 700; text-transform: uppercase; color: #991b1b; flex: 1; }
+    .monto-val { font-size: 20px; font-weight: 900; color: #dc2626; }
+    .monto-res { font-size: 8px; color: #9ca3af; }
+    .firmas { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0 20px;
+              margin: 16px 4px 8px; }
+    .firma { text-align: center; }
+    .firma-line { border-bottom: 1px solid #374151; height: 32px; margin-bottom: 4px; }
+    .firma-label { font-size: 8px; color: #6b7280; }
+    .separador { border: none; border-top: 2px dashed #9ca3af; margin: 2px 10px; }
+    @media print {
+      @page { size: A4; margin: 8mm 10mm; }
+    }
+  </style>
+</head>
+<body>
+  ${copiaHtml('COPIA INSPECTOR')}
+  <hr class="separador"/>
+  ${copiaHtml('COPIA INTERESADO')}
+  <script>window.onload = function() { window.print(); }<\/script>
+</body>
+</html>`;
+
+    const w = window.open('', '_blank', 'width=900,height=700');
+    if (!w) return;
+    w.document.write(html);
+    w.document.close();
+  };
+
+  if (exito) return <PantallaExito numero={exito} emailEnviado={Boolean(emailChofer.trim())} onNuevo={onVolver} onImprimir={imprimirActa} />;
 
   return (
     <div className="space-y-5">
