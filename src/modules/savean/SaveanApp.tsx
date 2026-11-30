@@ -13,6 +13,7 @@ import { SaveanEntrada } from './components/SaveanEntrada';
 import { InspectorSolicitudes, AdminSolicitudes } from './components/SaveanSolicitudes';
 // import { AdminEntradas } from './components/AdminEntradas'; // reservado para futuro uso
 import { AdminPlanillas } from './components/AdminPlanillas';
+import { ReportesEntrada } from './components/ReportesEntrada';
 import { SaveanSanidad, PanelIngresos } from './components/SaveanSanidad';
 import { SaveanPuntoControl } from './components/SaveanPuntoControl';
 import {
@@ -227,7 +228,7 @@ function InspectorApp() {
 type SeccionAdmin =
   | 'inicio'
   | 'guias' | 'nueva' | 'informes' | 'reportes'
-  | 'actas_carnicas' | 'actas_vegetales' | 'planillas' | 'no_pagos'
+  | 'actas_carnicas' | 'actas_vegetales' | 'planillas' | 'no_pagos' | 'reportes_entrada'
   | 'solicitudes'
   | 'configuracion' | 'perfil';
 
@@ -726,7 +727,7 @@ function AdminApp() {
   // Auto-expandir sección padre cuando se navega a un sub-ítem
   useEffect(() => {
     if (['guias', 'nueva', 'informes', 'reportes'].includes(seccion)) setSalidaOpen(true);
-    if (['actas_carnicas', 'actas_vegetales', 'planillas', 'no_pagos'].includes(seccion)) setEntradaOpen(true);
+    if (['actas_carnicas', 'actas_vegetales', 'planillas', 'no_pagos', 'reportes_entrada'].includes(seccion)) setEntradaOpen(true);
   }, [seccion]);
 
   const labelSeccion: Record<SeccionAdmin, string> = {
@@ -738,7 +739,8 @@ function AdminApp() {
     actas_carnicas:  'Entrada · Actas Cárnicos',
     actas_vegetales: 'Entrada · Actas Vegetales',
     planillas:       'Entrada · Planillas de Control',
-    no_pagos:        'Entrada · No Pagos',
+    no_pagos:         'Entrada · No Pagos',
+    reportes_entrada: 'Entrada · Reportes',
     solicitudes:     'Solicitudes de Inspectores',
     configuracion:   'Configuración',
     perfil:          'Mi Perfil',
@@ -850,6 +852,13 @@ function AdminApp() {
                   onClick={() => setSeccion('no_pagos')}
                   sub
                 />
+                <SidebarItem
+                  icon={<FileBarChart size={14} />}
+                  label="Reportes"
+                  active={seccion === 'reportes_entrada'}
+                  onClick={() => setSeccion('reportes_entrada')}
+                  sub
+                />
               </>
             )}
 
@@ -894,7 +903,8 @@ function AdminApp() {
             {seccion === 'actas_carnicas'  && <PanelIngresos tipoProducto="carnico" barreras={barreras} />}
             {seccion === 'actas_vegetales' && <PanelIngresos tipoProducto="vegetal" barreras={barreras} />}
             {seccion === 'planillas'       && <AdminPlanillas />}
-            {seccion === 'no_pagos'        && <AdminNoPagos />}
+            {seccion === 'no_pagos'          && <AdminNoPagos />}
+            {seccion === 'reportes_entrada'  && <ReportesEntrada />}
             {seccion === 'solicitudes'     && <AdminSolicitudes />}
             {seccion === 'configuracion'   && <AdminConfiguracion />}
             {seccion === 'perfil'          && <PerfilView rolLabel="Director · Agencia de Calidad San Juan" />}
