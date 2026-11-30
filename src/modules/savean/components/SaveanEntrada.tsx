@@ -1562,6 +1562,8 @@ function ActaNoPago({ onVolver }: { onVolver: () => void }) {
     if (!procedenteDe.trim())            { setErr('Completá la procedencia.'); return; }
     if (!destino.trim())                 { setErr('Completá el destino.'); return; }
     if (!monto.trim())                   { setErr('Completá el monto del arancel.'); return; }
+    const montoNum = parseFloat(monto);
+    if (isNaN(montoNum) || montoNum < 1000 || montoNum > 30000) { setErr('El monto debe estar entre $1.000 y $30.000.'); return; }
     if (!chofer.trim())                  { setErr('Completá el nombre del chofer.'); return; }
     setCargando(true); setErr('');
     try {
@@ -1695,10 +1697,20 @@ function ActaNoPago({ onVolver }: { onVolver: () => void }) {
           <div className="flex items-baseline gap-1 flex-wrap">
             <span>No abonar arancel correspondiente a la desinsección según res 11028/25 de valor $</span>
             <input
-              className="border-b border-gray-400 bg-transparent w-28 focus:outline-none focus:border-orange-500"
-              placeholder="monto"
+              type="number"
+              min={1000}
+              max={30000}
+              className={`border-b bg-transparent w-28 focus:outline-none ${
+                monto && (parseFloat(monto) < 1000 || parseFloat(monto) > 30000)
+                  ? 'border-red-500 text-red-600'
+                  : 'border-gray-400 focus:border-orange-500'
+              }`}
+              placeholder="1000–30000"
               value={monto} onChange={e => setMonto(e.target.value)}
             />
+            {monto && (parseFloat(monto) < 1000 || parseFloat(monto) > 30000) && (
+              <span className="text-xs text-red-600 font-semibold">— debe estar entre $1.000 y $30.000</span>
+            )}
             <span>, se podrá abonar en barreras fitosanitarias (encon, vallecito, san carlos), o agencia calidad san juan (25 de mayo 577 e).</span>
           </div>
           <div className="flex items-baseline gap-1 flex-wrap">

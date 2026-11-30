@@ -20,7 +20,7 @@ import {
   LogOut, Shield, BarChart2, Plus, User,
   ArrowDownToLine, ArrowUpFromLine, ClipboardList, Settings, Menu, X, Home,
   Beef, Leaf, Ban, LayoutDashboard, ChevronRight, CheckCircle2, RefreshCw,
-  FileBarChart, Search, Send,
+  FileBarChart, Search, Send, Pencil,
 } from 'lucide-react';
 
 // ─── Inspector app (barreristas) ────────────────────────────────────────────
@@ -455,6 +455,10 @@ function NoPagosPanel() {
   const [guardando, setGuardando] = useState(false);
   const [busqueda, setBusqueda]   = useState('');
   const [verHistorial, setVerHistorial] = useState(false);
+  const [editandoMontoId, setEditandoMontoId] = useState<string | null>(null);
+  const [nuevoMonto, setNuevoMonto]           = useState('');
+  const [errMonto, setErrMonto]               = useState('');
+  const [guardandoMonto, setGuardandoMonto]   = useState(false);
 
   const cargar = async () => {
     setCargando(true);
@@ -496,6 +500,36 @@ function NoPagosPanel() {
       }
     } catch { setErr('Error de conexión.'); }
     finally { setGuardando(false); }
+  };
+
+  const abrirEditarMonto = (item: NoPagoItem) => {
+    setEditandoMontoId(item.id);
+    setNuevoMonto(item.montoNoPago != null ? String(item.montoNoPago) : '');
+    setErrMonto('');
+    setPagandoId(null);
+  };
+
+  const corregirMonto = async (id: string) => {
+    const val = Number(nuevoMonto);
+    if (!nuevoMonto.trim() || isNaN(val)) { setErrMonto('Ingresá un número válido.'); return; }
+    if (val < 1000 || val > 30000)        { setErrMonto('El monto debe estar entre $1.000 y $30.000.'); return; }
+    setGuardandoMonto(true); setErrMonto('');
+    try {
+      const res = await fetch(`${NP_API}/savean/entrada/ingresos/${id}/monto`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getNpToken()}` },
+        body: JSON.stringify({ montoNoPago: val }),
+      });
+      if (res.ok) {
+        const updated = await res.json();
+        setItems(prev => prev.map(i => i.id === id ? { ...i, montoNoPago: updated.montoNoPago } : i));
+        setEditandoMontoId(null);
+      } else {
+        const d = await res.json();
+        setErrMonto(d.error || 'Error al actualizar el monto.');
+      }
+    } catch { setErrMonto('Error de conexión.'); }
+    finally { setGuardandoMonto(false); }
   };
 
   const inputCls = 'w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-transparent bg-white';
@@ -596,7 +630,16 @@ function NoPagosPanel() {
                 </div>
                 <div className="flex-shrink-0 text-right space-y-2">
                   {item.montoNoPago != null && (
-                    <p className="text-xl font-bold text-orange-600">${item.montoNoPago.toLocaleString('es-AR')}</p>
+                    <div className="flex items-center gap-1 justify-end">
+                      <p className="text-xl font-bold text-orange-600">${item.montoNoPago.toLocaleString('es-AR')}</p>
+                      <button
+                        onClick={() => abrirEditarMonto(item)}
+                        title="Corregir monto"
+                        className="text-gray-400 hover:text-orange-500 transition p-0.5"
+                      >
+                        <Pencil size={12} />
+                      </button>
+                    </div>
                   )}
                   {pagandoId !== item.id && (
                     <button
@@ -608,6 +651,42 @@ function NoPagosPanel() {
                   )}
                 </div>
               </div>
+
+              {/* Panel de corrección de monto */}
+              {editandoMontoId === item.id && (
+                <div className="border-t border-orange-100 bg-orange-50 px-4 py-4 space-y-3">
+                  <p className="text-xs font-bold text-orange-800 uppercase tracking-wide">Corregir monto</p>
+                  <p className="text-xs text-orange-600">El monto debe estar entre <strong>$1.000</strong> y <strong>$30.000</strong>.</p>
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-semibold text-gray-600">$</span>
+                    <input
+                      type="number"
+                      min={1000}
+                      max={30000}
+                      className="flex-1 border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400 bg-white"
+                      placeholder="Ej: 12000"
+                      value={nuevoMonto}
+                      onChange={e => { setNuevoMonto(e.target.value); setErrMonto(''); }}
+                    />
+                  </div>
+                  {errMonto && <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded px-3 py-2">{errMonto}</p>}
+                  <div className="flex gap-2 pt-1">
+                    <button
+                      onClick={() => setEditandoMontoId(null)}
+                      className="px-4 py-2 border border-gray-300 rounded-lg text-sm text-gray-600 hover:bg-gray-100 transition"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      onClick={() => corregirMonto(item.id)}
+                      disabled={guardandoMonto}
+                      className="flex-1 px-4 py-2 bg-orange-500 hover:bg-orange-600 disabled:opacity-50 text-white text-sm font-semibold rounded-lg transition"
+                    >
+                      {guardandoMonto ? 'Guardando…' : 'Guardar corrección'}
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Formulario de pago */}
               {pagandoId === item.id && (

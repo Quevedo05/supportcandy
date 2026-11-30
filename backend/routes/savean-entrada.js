@@ -569,6 +569,30 @@ router.patch('/ingresos/:id/pagar', autenticar, soloSavean, noPuntoControl, asyn
   }
 });
 
+// PATCH /api/savean/entrada/ingresos/:id/monto — solo admin, corrige montoNoPago
+router.patch('/ingresos/:id/monto', autenticar, soloSavean, soloAdminOSanidad, async (req, res) => {
+  const monto = Number(req.body.montoNoPago);
+  if (!monto || monto < 1000 || monto > 30000) {
+    return res.status(400).json({ error: 'El monto debe estar entre $1.000 y $30.000.' });
+  }
+  try {
+    const [[row]] = await pool.query(
+      `SELECT ingresoId FROM ingresos_savean WHERE ingresoId = ? AND no_pago = 1`,
+      [req.params.id]
+    );
+    if (!row) return res.status(404).json({ error: 'Acta no encontrada.' });
+    await pool.query(
+      `UPDATE ingresos_savean SET monto_no_pago = ? WHERE ingresoId = ?`,
+      [monto, req.params.id]
+    );
+    const [[updated]] = await pool.query('SELECT * FROM ingresos_savean WHERE ingresoId = ?', [req.params.id]);
+    return res.json(formatIngreso(updated));
+  } catch (err) {
+    console.error('[PATCH /savean/entrada/ingresos/:id/monto]', err);
+    return res.status(500).json({ error: 'Error interno del servidor' });
+  }
+});
+
 // GET /api/savean/entrada/ingresos — admin + sanidad
 router.get('/ingresos', autenticar, soloSavean, soloAdminOSanidad, async (req, res) => {
   const { fecha, barreraId, actaTipo, tipoProducto } = req.query;
