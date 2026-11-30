@@ -20,7 +20,7 @@ import {
   LogOut, Shield, BarChart2, Plus, User,
   ArrowDownToLine, ArrowUpFromLine, ClipboardList, Settings, Menu, X, Home,
   Beef, Leaf, Ban, LayoutDashboard, ChevronRight, CheckCircle2, RefreshCw,
-  FileBarChart, Search, Send, Pencil,
+  FileBarChart, Search, Send, Pencil, Camera,
 } from 'lucide-react';
 
 // ─── Inspector app (barreristas) ────────────────────────────────────────────
@@ -442,6 +442,29 @@ interface NoPagoItem {
   pagoLugar: string | null;
   pagoFecha: string | null;
   pagoConfirmadoNombre: string | null;
+  pagoComprobanteUrl: string | null;
+}
+
+function comprimirImagen(file: File, maxWidth = 1400, quality = 0.78): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = reject;
+    reader.onload = (e) => {
+      const img = new Image();
+      img.onerror = reject;
+      img.onload = () => {
+        const scale = Math.min(1, maxWidth / img.width);
+        const canvas = document.createElement('canvas');
+        canvas.width  = Math.round(img.width  * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext('2d')!;
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      img.src = e.target!.result as string;
+    };
+    reader.readAsDataURL(file);
+  });
 }
 
 function NoPagosPanel() {
@@ -459,6 +482,8 @@ function NoPagosPanel() {
   const [nuevoMonto, setNuevoMonto]           = useState('');
   const [errMonto, setErrMonto]               = useState('');
   const [guardandoMonto, setGuardandoMonto]   = useState(false);
+  const [comprobante, setComprobante]         = useState<string | null>(null);
+  const [verFotoId, setVerFotoId]             = useState<string | null>(null);
 
   const cargar = async () => {
     setCargando(true);
@@ -478,22 +503,27 @@ function NoPagosPanel() {
     setPagandoId(id);
     setLugar('');
     setFecha(new Date().toISOString().slice(0, 10));
+    setComprobante(null);
     setErr('');
+    setEditandoMontoId(null);
   };
 
   const confirmarPago = async (id: string) => {
     if (!lugar.trim()) { setErr('Ingresá el lugar donde pagó.'); return; }
     if (!fecha)        { setErr('Seleccioná el día del pago.'); return; }
+    if (!comprobante)  { setErr('Adjuntá una foto del comprobante de pago.'); return; }
     setGuardando(true); setErr('');
     try {
       const res = await fetch(`${NP_API}/savean/entrada/ingresos/${id}/pagar`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getNpToken()}` },
-        body: JSON.stringify({ pagoLugar: lugar.trim(), pagoFecha: fecha }),
+        body: JSON.stringify({ pagoLugar: lugar.trim(), pagoFecha: fecha, comprobante }),
       });
       if (res.ok) {
         setItems(prev => prev.filter(i => i.id !== id));
         setPagandoId(null);
+        setComprobante(null);
+        cargar();
       } else {
         const d = await res.json();
         setErr(d.error || 'Error al registrar el pago.');
@@ -712,17 +742,59 @@ function NoPagosPanel() {
                       />
                     </div>
                   </div>
+
+                  {/* Foto del comprobante */}
+                  <div>
+                    <label className="block text-xs font-medium text-gray-600 mb-1">
+                      Foto del comprobante *
+                    </label>
+                    {comprobante ? (
+                      <div className="relative inline-block">
+                        <img
+                          src={comprobante}
+                          alt="Comprobante"
+                          className="h-32 w-auto rounded-lg border border-green-300 object-cover shadow-sm"
+                        />
+                        <button
+                          onClick={() => setComprobante(null)}
+                          className="absolute -top-2 -right-2 w-5 h-5 bg-red-500 text-white rounded-full text-xs flex items-center justify-center hover:bg-red-600 shadow"
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ) : (
+                      <label className="flex items-center gap-2 cursor-pointer border-2 border-dashed border-green-300 rounded-lg px-4 py-3 hover:border-green-500 hover:bg-green-100 transition">
+                        <Camera size={18} className="text-green-600 shrink-0" />
+                        <span className="text-xs text-green-700 font-medium">Sacar foto o elegir imagen del ticket</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          capture="environment"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            try {
+                              const compressed = await comprimirImagen(file);
+                              setComprobante(compressed);
+                            } catch { setErr('No se pudo procesar la imagen.'); }
+                          }}
+                        />
+                      </label>
+                    )}
+                  </div>
+
                   {err && <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded px-3 py-2">{err}</p>}
                   <div className="flex gap-2 pt-1">
                     <button
-                      onClick={() => setPagandoId(null)}
+                      onClick={() => { setPagandoId(null); setComprobante(null); }}
                       className="px-4 py-2 border border-gray-300 rounded-lg text-sm text-gray-600 hover:bg-gray-100 transition"
                     >
                       Cancelar
                     </button>
                     <button
                       onClick={() => confirmarPago(item.id)}
-                      disabled={guardando}
+                      disabled={guardando || !comprobante}
                       className="flex-1 px-4 py-2 bg-green-600 hover:bg-green-700 disabled:opacity-50 text-white text-sm font-semibold rounded-lg transition"
                     >
                       {guardando ? 'Guardando…' : 'Confirmar pago'}
@@ -749,38 +821,62 @@ function NoPagosPanel() {
               <p className="text-sm text-gray-400">Aún no hay pagos registrados.</p>
             </div>
           ) : (
-            <div className="divide-y divide-gray-100 border border-gray-200 rounded-xl overflow-hidden bg-white">
+            <div className="border border-gray-200 rounded-xl overflow-hidden bg-white">
               {pagados.map(item => (
-                <div key={item.id} className="px-4 py-3 flex items-start justify-between gap-3 hover:bg-gray-50 transition">
-                  <div className="space-y-0.5 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-semibold text-sm text-gray-900 truncate">
-                        {item.interesadoNombre || 'Sin nombre'}
-                      </span>
-                      <span className="font-mono text-xs bg-gray-100 text-gray-600 px-1.5 py-0.5 rounded">
-                        {item.chasis || '—'}
-                      </span>
-                      {item.numero && (
-                        <span className="text-xs text-gray-400">{item.numero}</span>
+                <div key={item.id} className="border-b border-gray-100 last:border-b-0">
+                  <div className="px-4 py-3 flex items-start justify-between gap-3 hover:bg-gray-50 transition">
+                    <div className="space-y-0.5 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-semibold text-sm text-gray-900 truncate">
+                          {item.interesadoNombre || 'Sin nombre'}
+                        </span>
+                        <span className="font-mono text-xs bg-gray-100 text-gray-600 px-1.5 py-0.5 rounded">
+                          {item.chasis || '—'}
+                        </span>
+                        {item.numero && (
+                          <span className="text-xs text-gray-400">{item.numero}</span>
+                        )}
+                      </div>
+                      <p className="text-xs text-gray-500">
+                        {item.barreraNombre}
+                        {' · '}
+                        Registrada: {new Date(item.fechaHora).toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric' })}
+                        {' · '}
+                        Inspector: <span className="font-medium">{item.inspectorNombre}</span>
+                      </p>
+                      <p className="text-xs text-green-700 font-medium">
+                        ✓ Pagó el {item.pagoFecha ? new Date(item.pagoFecha + 'T12:00:00').toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '—'}
+                        {item.pagoLugar && <> en <span className="font-semibold">{item.pagoLugar}</span></>}
+                        {item.pagoConfirmadoNombre && <> · Confirmó: <span className="font-semibold">{item.pagoConfirmadoNombre}</span></>}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0">
+                      {item.montoNoPago != null && (
+                        <span className="text-sm font-bold text-gray-500 line-through">
+                          ${item.montoNoPago.toLocaleString('es-AR')}
+                        </span>
+                      )}
+                      {item.pagoComprobanteUrl ? (
+                        <button
+                          onClick={() => setVerFotoId(verFotoId === item.id ? null : item.id)}
+                          className="text-xs text-blue-600 hover:text-blue-800 underline flex items-center gap-1"
+                        >
+                          <Camera size={11} />
+                          {verFotoId === item.id ? 'Ocultar' : 'Ver ticket'}
+                        </button>
+                      ) : (
+                        <span className="text-xs text-gray-400 italic">Sin comprobante</span>
                       )}
                     </div>
-                    <p className="text-xs text-gray-500">
-                      {item.barreraNombre}
-                      {' · '}
-                      Registrada: {new Date(item.fechaHora).toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric' })}
-                      {' · '}
-                      Inspector: <span className="font-medium">{item.inspectorNombre}</span>
-                    </p>
-                    <p className="text-xs text-green-700 font-medium">
-                      ✓ Pagó el {item.pagoFecha ? new Date(item.pagoFecha + 'T12:00:00').toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '—'}
-                      {item.pagoLugar && <> en <span className="font-semibold">{item.pagoLugar}</span></>}
-                      {item.pagoConfirmadoNombre && <> · Confirmó: <span className="font-semibold">{item.pagoConfirmadoNombre}</span></>}
-                    </p>
                   </div>
-                  {item.montoNoPago != null && (
-                    <span className="flex-shrink-0 text-sm font-bold text-gray-500 line-through">
-                      ${item.montoNoPago.toLocaleString('es-AR')}
-                    </span>
+                  {verFotoId === item.id && item.pagoComprobanteUrl && (
+                    <div className="px-4 pb-4 bg-gray-50">
+                      <img
+                        src={item.pagoComprobanteUrl}
+                        alt="Comprobante de pago"
+                        className="max-h-72 w-auto rounded-lg border border-gray-200 shadow-sm"
+                      />
+                    </div>
                   )}
                 </div>
               ))}

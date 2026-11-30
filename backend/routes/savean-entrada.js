@@ -1,9 +1,14 @@
 const express = require('express');
+const path = require('path');
+const fs = require('fs');
 const { v4: uuidv4 } = require('uuid');
 const { pool } = require('../db/connection');
 const { autenticar } = require('../middleware/auth');
 const { soloModulo } = require('../middleware/soloModulo');
 const { enviarIngresoPorEmail } = require('../services/mailer');
+
+const UPLOADS_DIR = path.join(__dirname, '..', 'uploads', 'comprobantes');
+fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 
 const router = express.Router();
 const soloSavean = soloModulo('savean');
@@ -131,6 +136,7 @@ function formatIngreso(row) {
     pagoFecha: row.pago_fecha ? String(row.pago_fecha).slice(0, 10) : null,
     pagoConfirmadoId: row.pago_confirmado_id || null,
     pagoConfirmadoNombre: row.pago_confirmado_nombre || null,
+    pagoComprobanteUrl: row.pago_comprobante_url || null,
     creadoEn: row.creado_en,
   };
 }
@@ -544,9 +550,12 @@ router.get('/ingresos/no-pago-pagados', autenticar, soloSavean, noPuntoControl, 
 
 // PATCH /api/savean/entrada/ingresos/:id/pagar — inspectores, admins y sanidad
 router.patch('/ingresos/:id/pagar', autenticar, soloSavean, noPuntoControl, async (req, res) => {
-  const { pagoLugar, pagoFecha } = req.body;
+  const { pagoLugar, pagoFecha, comprobante } = req.body;
   if (!pagoLugar || !pagoFecha) {
     return res.status(400).json({ error: 'pagoLugar y pagoFecha son obligatorios.' });
+  }
+  if (!comprobante) {
+    return res.status(400).json({ error: 'Se requiere foto del comprobante de pago.' });
   }
   try {
     const [[row]] = await pool.query(
@@ -557,9 +566,20 @@ router.patch('/ingresos/:id/pagar', autenticar, soloSavean, noPuntoControl, asyn
     if (row.pago_estado === 'pagado') {
       return res.status(409).json({ error: 'Esta acta ya fue marcada como pagada.' });
     }
+
+    // Guardar imagen del comprobante en disco
+    let comprobanteUrl = null;
+    const match = comprobante.match(/^data:image\/(\w+);base64,(.+)$/);
+    if (match) {
+      const ext = match[1] === 'png' ? 'png' : 'jpg';
+      const filename = `comprobante-${req.params.id}-${Date.now()}.${ext}`;
+      fs.writeFileSync(path.join(UPLOADS_DIR, filename), Buffer.from(match[2], 'base64'));
+      comprobanteUrl = `/api/uploads/comprobantes/${filename}`;
+    }
+
     await pool.query(
-      `UPDATE ingresos_savean SET pago_estado = 'pagado', pago_lugar = ?, pago_fecha = ?, pago_confirmado_id = ?, pago_confirmado_nombre = ? WHERE ingresoId = ?`,
-      [pagoLugar.trim(), pagoFecha, req.user.id, req.user.nombre || req.user.email, req.params.id]
+      `UPDATE ingresos_savean SET pago_estado = 'pagado', pago_lugar = ?, pago_fecha = ?, pago_confirmado_id = ?, pago_confirmado_nombre = ?, pago_comprobante_url = ? WHERE ingresoId = ?`,
+      [pagoLugar.trim(), pagoFecha, req.user.id, req.user.nombre || req.user.email, comprobanteUrl, req.params.id]
     );
     const [[updated]] = await pool.query('SELECT * FROM ingresos_savean WHERE ingresoId = ?', [req.params.id]);
     return res.json(formatIngreso(updated));

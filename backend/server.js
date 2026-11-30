@@ -1,5 +1,6 @@
 require('dotenv').config();
 const express = require('express');
+const path = require('path');
 const cors = require('cors');
 const helmet = require('helmet');
 const { testConnection } = require('./db/connection');
@@ -89,6 +90,10 @@ app.use(express.urlencoded({ extended: false, limit: '50mb' }));
 app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
+
+// ─── Static: comprobantes de pago ─────────────────────────────────────────────
+// Los archivos tienen nombres con UUID+timestamp — no son adivinables
+app.use('/api/uploads/comprobantes', express.static(path.join(__dirname, 'uploads', 'comprobantes')));
 
 // ─── Routes ──────────────────────────────────────────────────────────────────
 app.use('/api/auth', authRoutes);
@@ -259,6 +264,14 @@ async function runMigrations() {
     console.log('✓ ENUM rol usuarios actualizado con visor_rivadavia');
   } catch (err) {
     if (err.code !== 'ER_DUP_FIELDNAME') console.error('⚠ No se pudo actualizar ENUM rol:', err.message);
+  }
+
+  // Migración: columna pago_comprobante_url en ingresos_savean
+  try {
+    await pool.query(`ALTER TABLE ingresos_savean ADD COLUMN pago_comprobante_url VARCHAR(255) NULL AFTER pago_confirmado_nombre`);
+    console.log('✓ Columna pago_comprobante_url en ingresos_savean lista');
+  } catch (err) {
+    if (err.code !== 'ER_DUP_FIELDNAME') console.error('⚠ No se pudo agregar pago_comprobante_url:', err.message);
   }
 }
 
