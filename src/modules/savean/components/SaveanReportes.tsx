@@ -24,9 +24,14 @@ function isoPrimerAnio() {
   return `${new Date().getFullYear()}-01-01`;
 }
 
+function normalizarEspecie(esp: string): string {
+  const correcciones: Record<string, string> = { 'Cueuela': 'Ciruela' };
+  return correcciones[esp] ?? esp;
+}
+
 function fmtNum(n: number): string {
-  if (n >= 1_000_000) return (n / 1_000_000).toFixed(1) + ' M';
-  if (n >= 1_000) return (n / 1_000).toFixed(1) + ' K';
+  if (n >= 1_000_000) return (n / 1_000_000).toFixed(1) + ' mill.';
+  if (n >= 1_000) return (n / 1_000).toFixed(1) + ' mil';
   return n.toLocaleString('es-AR');
 }
 
@@ -81,7 +86,7 @@ function exportarCSV(guias: GuiaSavean[], label: string, vidDestinoFiltro: strin
         barrera,
         g.remitenteNombre,
         item.lugarEmpaque ?? '',
-        item.especie,
+        normalizarEspecie(item.especie),
         fresco,
         item.tipoEnvase ?? '',
         g.destinoTipo === 'interno' ? kg || '' : '',
@@ -382,7 +387,7 @@ export function SaveanReportes() {
     const set = new Set<string>();
     for (const g of guiasFiltradas)
       for (const item of g.items)
-        if (item.especie) set.add(item.especie);
+        if (item.especie) set.add(normalizarEspecie(item.especie));
     return [...set].sort();
   }, [guiasFiltradas]);
 
@@ -441,7 +446,7 @@ export function SaveanReportes() {
       byDestino[destRaw] = (byDestino[destRaw] ?? 0) + 1;
 
       for (const item of items) {
-        const esp = item.especie || 'Sin especificar';
+        const esp = normalizarEspecie(item.especie || 'Sin especificar');
         if (!byEspecie[esp]) byEspecie[esp] = { guias: 0, bultos: 0, kg: 0 };
         byEspecie[esp].guias++;
         const bq = Number(item.cantidadBultos ?? 0);
@@ -672,16 +677,16 @@ export function SaveanReportes() {
           {/* ── KPIs ── */}
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
             {[
-              { label: 'Emitidas',     value: total,        color: 'text-gray-700  bg-gray-50    border-gray-200' },
-              { label: 'Verificadas',  value: verificadas,  color: 'text-green-700 bg-green-50   border-green-200' },
-              { label: 'Tasa verif.',  value: `${tasaVerif}%`, color: 'text-blue-700  bg-blue-50    border-blue-200' },
-              { label: 'Pendientes',   value: pendientes,   color: 'text-orange-700 bg-orange-50  border-orange-200' },
-              { label: 'Denegadas',    value: denegadas,    color: 'text-red-700   bg-red-50     border-red-200' },
-              { label: 'Vencidas',     value: vencidas,     color: 'text-gray-500  bg-gray-50    border-gray-200' },
+              { label: 'Emitidas',    value: total,            numColor: 'text-gray-800' },
+              { label: 'Verificadas', value: verificadas,       numColor: 'text-green-700' },
+              { label: 'Tasa verif.', value: `${tasaVerif}%`,  numColor: 'text-gray-800' },
+              { label: 'Pendientes',  value: pendientes,        numColor: 'text-orange-600' },
+              { label: 'Denegadas',   value: denegadas,         numColor: 'text-red-600' },
+              { label: 'Vencidas',    value: vencidas,          numColor: 'text-gray-400' },
             ].map(kpi => (
-              <div key={kpi.label} className={`rounded-xl border p-3 ${kpi.color}`}>
-                <p className="text-xl font-extrabold leading-none">{kpi.value}</p>
-                <p className="text-xs font-medium mt-1">{kpi.label}</p>
+              <div key={kpi.label} className="rounded-xl border border-gray-200 bg-white p-3">
+                <p className={`text-xl font-extrabold leading-none ${kpi.numColor}`}>{kpi.value}</p>
+                <p className="text-xs text-gray-500 font-medium mt-1">{kpi.label}</p>
               </div>
             ))}
           </div>
@@ -690,20 +695,20 @@ export function SaveanReportes() {
           {(stats.totalBultos > 0 || stats.totalKg > 0) && (
             <div className="grid grid-cols-2 gap-3">
               {stats.totalBultos > 0 && (
-                <div className="rounded-xl border bg-blue-50 text-blue-700 border-blue-200 p-4">
-                  <p className="text-3xl font-extrabold leading-none">{fmtNum(stats.totalBultos)}</p>
-                  <p className="text-xs font-medium mt-1.5">
+                <div className="rounded-xl border border-gray-200 bg-white p-4">
+                  <p className="text-3xl font-extrabold leading-none text-gray-800">{fmtNum(stats.totalBultos)}</p>
+                  <p className="text-xs font-medium mt-1.5 text-gray-500">
                     Bultos totales
-                    <span className="ml-2 text-blue-400 font-normal">{stats.totalBultos.toLocaleString('es-AR')}</span>
+                    <span className="ml-2 text-gray-400 font-normal">{stats.totalBultos.toLocaleString('es-AR')}</span>
                   </p>
                 </div>
               )}
               {stats.totalKg > 0 && (
-                <div className="rounded-xl border bg-purple-50 text-purple-700 border-purple-200 p-4">
-                  <p className="text-3xl font-extrabold leading-none">{fmtNum(stats.totalKg)}</p>
-                  <p className="text-xs font-medium mt-1.5">
+                <div className="rounded-xl border border-gray-200 bg-white p-4">
+                  <p className="text-3xl font-extrabold leading-none text-gray-800">{fmtNum(stats.totalKg)}</p>
+                  <p className="text-xs font-medium mt-1.5 text-gray-500">
                     Kg totales
-                    <span className="ml-2 text-purple-400 font-normal">{stats.totalKg.toLocaleString('es-AR')}</span>
+                    <span className="ml-2 text-gray-400 font-normal">{stats.totalKg.toLocaleString('es-AR')}</span>
                   </p>
                 </div>
               )}

@@ -30,7 +30,7 @@ const itemVacio = (): ItemForm => ({
   cantidadKg: '',
 });
 
-const ESPECIES = ['Vid', 'Tomate', 'Pimiento', 'Olivo', 'Pistacho', 'Ajo', 'Cebolla', 'Otro'];
+const ESPECIES = ['Vid', 'Tomate', 'Pimiento', 'Olivo', 'Pistacho', 'Ajo', 'Cebolla', 'Ciruela', 'Otro'];
 const VID_DESTINOS = ['Mesa', 'Pasa', 'Vino', 'Mosto'];
 const VID_VARIEDADES = ['Cereza', 'Flame Seedless', 'Red Globe', 'Thompson Seedless', 'Superior Seedless', 'Malbec', 'Cabernet Sauvignon', 'Syrah', 'Bonarda', 'Torrontés', 'Moscatel Rosado', 'Viognier'];
 const TIPOS_REMITENTE = ['Galpón de Empaque', 'Cámara de Frío', 'Productor', 'Industria'];
