@@ -981,7 +981,7 @@ function ActaCarnica({ onVolver }: { onVolver: () => void }) {
       `Destino comercial: ${destinoComercialCarn}`,
       `Colocación de precintos Nº ${colocacionPrecintos}`,
       `Ingresa a san juan dirigido a punto control en ruta prov 215 y punta del monte (Rawson)`,
-      `Procedimiento realizado y avalado según res 22375//-085`,
+      `Procedimiento realizado y avalado según Ley 1887-I`,
     ].join('\n');
   };
 
@@ -1197,7 +1197,7 @@ function ActaCarnica({ onVolver }: { onVolver: () => void }) {
             Ingresa a san juan dirigido a punto control en ruta prov 215 y punta del monte (Rawson)
           </p>
           <p className="text-xs text-gray-500 italic">
-            Procedimiento realizado y avalado según res 22375//-085
+            Procedimiento realizado y avalado según Ley 1887-I
           </p>
         </div>
       </div>
