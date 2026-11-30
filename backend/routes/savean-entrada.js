@@ -579,7 +579,7 @@ router.patch('/ingresos/:id/pagar', autenticar, soloSavean, noPuntoControl, asyn
 
     await pool.query(
       `UPDATE ingresos_savean SET pago_estado = 'pagado', pago_lugar = ?, pago_fecha = ?, pago_confirmado_id = ?, pago_confirmado_nombre = ?, pago_comprobante_url = ? WHERE ingresoId = ?`,
-      [pagoLugar.trim(), pagoFecha, req.user.id, req.user.nombre || req.user.email, comprobanteUrl, req.params.id]
+      [pagoLugar.trim(), pagoFecha, req.usuario.usuarioId, req.usuario.nombre || req.usuario.email, comprobanteUrl, req.params.id]
     );
     const [[updated]] = await pool.query('SELECT * FROM ingresos_savean WHERE ingresoId = ?', [req.params.id]);
     return res.json(formatIngreso(updated));

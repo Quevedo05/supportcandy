@@ -268,9 +268,10 @@ async function runMigrations() {
 
   // Migración: columna pago_comprobante_url en ingresos_savean
   try {
-    await pool.query(`ALTER TABLE ingresos_savean ADD COLUMN pago_comprobante_url VARCHAR(255) NULL AFTER pago_confirmado_nombre`);
+    await pool.query(`ALTER TABLE ingresos_savean ADD COLUMN pago_comprobante_url VARCHAR(255) NULL`);
     console.log('✓ Columna pago_comprobante_url en ingresos_savean lista');
   } catch (err) {
+    // ER_DUP_FIELDNAME (1060) = columna ya existe, ignorar
     if (err.code !== 'ER_DUP_FIELDNAME') console.error('⚠ No se pudo agregar pago_comprobante_url:', err.message);
   }
 }
