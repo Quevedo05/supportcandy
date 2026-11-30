@@ -477,7 +477,7 @@ function NoPagosPanel() {
   const [err, setErr]             = useState('');
   const [guardando, setGuardando] = useState(false);
   const [busqueda, setBusqueda]   = useState('');
-  const [verHistorial, setVerHistorial] = useState(false);
+  const [tab, setTab]             = useState<'pendientes' | 'pagadas'>('pendientes');
   const [editandoMontoId, setEditandoMontoId] = useState<string | null>(null);
   const [nuevoMonto, setNuevoMonto]           = useState('');
   const [errMonto, setErrMonto]               = useState('');
@@ -694,25 +694,48 @@ function NoPagosPanel() {
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-lg font-bold text-gray-900">Actas No Pagadas</h2>
-          <p className="text-sm text-gray-400 mt-0.5">Vehículos que no abonaron el arancel fitosanitario</p>
+          <p className="text-sm text-gray-400 mt-0.5">Control de aranceles fitosanitarios</p>
         </div>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => setVerHistorial(v => !v)}
-            className={`flex items-center gap-1.5 text-xs border rounded-lg px-3 py-1.5 transition ${
-              verHistorial
-                ? 'bg-green-50 border-green-300 text-green-700 font-semibold'
-                : 'border-gray-200 text-gray-500 hover:text-gray-800 hover:bg-gray-50'
-            }`}
-          >
-            <CheckCircle2 size={13} />
-            Historial ({pagados.length})
-          </button>
-          <button onClick={cargar} className="flex items-center gap-1.5 text-xs text-gray-500 hover:text-gray-800 border border-gray-200 rounded-lg px-3 py-1.5 transition hover:bg-gray-50">
-            <RefreshCw size={13} />
-            Actualizar
-          </button>
-        </div>
+        <button onClick={cargar} className="flex items-center gap-1.5 text-xs text-gray-500 hover:text-gray-800 border border-gray-200 rounded-lg px-3 py-1.5 transition hover:bg-gray-50">
+          <RefreshCw size={13} />
+          Actualizar
+        </button>
+      </div>
+
+      {/* Tabs */}
+      <div className="flex gap-1 bg-gray-100 p-1 rounded-xl">
+        <button
+          onClick={() => setTab('pendientes')}
+          className={`flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-sm font-semibold transition ${
+            tab === 'pendientes'
+              ? 'bg-white text-orange-700 shadow-sm'
+              : 'text-gray-500 hover:text-gray-800'
+          }`}
+        >
+          <Ban size={13} />
+          Pendientes
+          {items.length > 0 && (
+            <span className={`ml-1 text-xs font-bold px-1.5 py-0.5 rounded-full ${
+              tab === 'pendientes' ? 'bg-orange-100 text-orange-700' : 'bg-gray-200 text-gray-600'
+            }`}>{items.length}</span>
+          )}
+        </button>
+        <button
+          onClick={() => setTab('pagadas')}
+          className={`flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-sm font-semibold transition ${
+            tab === 'pagadas'
+              ? 'bg-white text-green-700 shadow-sm'
+              : 'text-gray-500 hover:text-gray-800'
+          }`}
+        >
+          <CheckCircle2 size={13} />
+          Pagadas
+          {pagados.length > 0 && (
+            <span className={`ml-1 text-xs font-bold px-1.5 py-0.5 rounded-full ${
+              tab === 'pagadas' ? 'bg-green-100 text-green-700' : 'bg-gray-200 text-gray-600'
+            }`}>{pagados.length}</span>
+          )}
+        </button>
       </div>
 
       {/* Banner pago confirmado */}
@@ -748,6 +771,9 @@ function NoPagosPanel() {
         </div>
       )}
 
+      {/* ── Tab: Pendientes ── */}
+      {tab === 'pendientes' && (
+        <>
       {/* Buscador */}
       {items.length > 0 && (
         <div className="relative">
@@ -950,25 +976,23 @@ function NoPagosPanel() {
         </div>
       )}
 
-      {/* ── Historial de pagados ── */}
-      {verHistorial && (
-        <div className="mt-2">
-          <div className="flex items-center gap-2 mb-3">
-            <CheckCircle2 size={15} className="text-green-500" />
-            <h3 className="text-sm font-bold text-gray-700 uppercase tracking-wide">Historial de pagos confirmados</h3>
-            <span className="text-xs text-gray-400">({pagados.length})</span>
-          </div>
+        </>
+      )}
 
+      {/* ── Tab: Pagadas ── */}
+      {tab === 'pagadas' && (
+        <div>
           {pagados.length === 0 ? (
-            <div className="bg-white border border-gray-200 rounded-xl text-center py-8">
-              <p className="text-sm text-gray-400">Aún no hay pagos registrados.</p>
+            <div className="bg-white border border-gray-200 rounded-xl text-center py-14 space-y-2">
+              <CheckCircle2 size={36} className="text-gray-300 mx-auto" />
+              <p className="font-semibold text-gray-600">Aún no hay pagos registrados.</p>
             </div>
           ) : (
-            <div className="border border-gray-200 rounded-xl overflow-hidden bg-white">
+            <div className="space-y-3">
               {pagados.map(item => (
-                <div key={item.id} className="border-b border-gray-100 last:border-b-0">
-                  <div className="px-4 py-3 flex items-start justify-between gap-3 hover:bg-gray-50 transition">
-                    <div className="space-y-0.5 min-w-0">
+                <div key={item.id} className="bg-white border border-gray-200 rounded-xl overflow-hidden shadow-sm">
+                  <div className="px-4 py-4 flex items-start justify-between gap-3">
+                    <div className="space-y-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-semibold text-sm text-gray-900 truncate">
                           {item.interesadoNombre || 'Sin nombre'}
@@ -977,7 +1001,7 @@ function NoPagosPanel() {
                           {item.chasis || '—'}
                         </span>
                         {item.numero && (
-                          <span className="text-xs text-gray-400">{item.numero}</span>
+                          <span className="text-xs text-gray-400">Acta {item.numero}</span>
                         )}
                       </div>
                       <p className="text-xs text-gray-500">
@@ -987,25 +1011,29 @@ function NoPagosPanel() {
                         {' · '}
                         Inspector: <span className="font-medium">{item.inspectorNombre}</span>
                       </p>
-                      <p className="text-xs text-green-700 font-medium">
+                      <p className="text-xs text-green-700 font-semibold">
                         ✓ Pagó el {item.pagoFecha ? new Date(item.pagoFecha + 'T12:00:00').toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '—'}
-                        {item.pagoLugar && <> en <span className="font-semibold">{item.pagoLugar}</span></>}
-                        {item.pagoConfirmadoNombre && <> · Confirmó: <span className="font-semibold">{item.pagoConfirmadoNombre}</span></>}
+                        {item.pagoLugar && <> en <span className="font-bold">{item.pagoLugar}</span></>}
+                        {item.pagoConfirmadoNombre && <> · Confirmó: <span className="font-bold">{item.pagoConfirmadoNombre}</span></>}
                       </p>
                     </div>
-                    <div className="flex items-center gap-3 shrink-0">
+                    <div className="flex flex-col items-end gap-2 shrink-0">
                       {item.montoNoPago != null && (
-                        <span className="text-sm font-bold text-gray-500 line-through">
+                        <span className="text-lg font-bold text-green-700">
                           ${item.montoNoPago.toLocaleString('es-AR')}
                         </span>
                       )}
                       {item.pagoComprobanteUrl ? (
                         <button
                           onClick={() => setVerFotoId(verFotoId === item.id ? null : item.id)}
-                          className="text-xs text-blue-600 hover:text-blue-800 underline flex items-center gap-1"
+                          className={`flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg border transition ${
+                            verFotoId === item.id
+                              ? 'bg-blue-50 border-blue-300 text-blue-700'
+                              : 'border-gray-200 text-gray-600 hover:bg-gray-50 hover:border-gray-300'
+                          }`}
                         >
-                          <Camera size={11} />
-                          {verFotoId === item.id ? 'Ocultar' : 'Ver ticket'}
+                          <Camera size={12} />
+                          {verFotoId === item.id ? 'Ocultar comprobante' : 'Ver comprobante'}
                         </button>
                       ) : (
                         <span className="text-xs text-gray-400 italic">Sin comprobante</span>
@@ -1013,11 +1041,12 @@ function NoPagosPanel() {
                     </div>
                   </div>
                   {verFotoId === item.id && item.pagoComprobanteUrl && (
-                    <div className="px-4 pb-4 bg-gray-50">
+                    <div className="border-t border-gray-100 px-4 pb-4 pt-3 bg-gray-50">
+                      <p className="text-xs text-gray-400 uppercase tracking-wide font-medium mb-2">Comprobante de pago</p>
                       <img
                         src={item.pagoComprobanteUrl}
                         alt="Comprobante de pago"
-                        className="max-h-72 w-auto rounded-lg border border-gray-200 shadow-sm"
+                        className="max-h-80 w-auto rounded-xl border border-gray-200 shadow-sm"
                       />
                     </div>
                   )}
