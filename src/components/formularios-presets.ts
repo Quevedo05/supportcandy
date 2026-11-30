@@ -5,10 +5,6 @@ export interface PresetFormulario {
   campos: Omit<CampoFormulario, 'id'>[];
 }
 
-function uid(label: string, orden: number): string {
-  return `preset-${orden}-${label.toLowerCase().replace(/\s+/g, '-').slice(0, 20)}`;
-}
-
 function c(
   label: string,
   tipo: CampoFormulario['tipo'],
