@@ -20,7 +20,7 @@ import {
   LogOut, Shield, BarChart2, Plus, User,
   ArrowDownToLine, ArrowUpFromLine, ClipboardList, Settings, Menu, X, Home,
   Beef, Leaf, Ban, LayoutDashboard, ChevronRight, CheckCircle2, RefreshCw,
-  FileBarChart, Search, Send, Pencil, Camera,
+  FileBarChart, Search, Send, Pencil, Camera, Printer,
 } from 'lucide-react';
 
 // ─── Inspector app (barreristas) ────────────────────────────────────────────
@@ -484,6 +484,7 @@ function NoPagosPanel() {
   const [guardandoMonto, setGuardandoMonto]   = useState(false);
   const [comprobante, setComprobante]         = useState<string | null>(null);
   const [verFotoId, setVerFotoId]             = useState<string | null>(null);
+  const [pagoConfirmado, setPagoConfirmado]   = useState<{ item: NoPagoItem; lugar: string; fecha: string } | null>(null);
 
   const cargar = async () => {
     setCargando(true);
@@ -514,6 +515,7 @@ function NoPagosPanel() {
     if (!comprobante)  { setErr('Adjuntá una foto del comprobante de pago.'); return; }
     setGuardando(true); setErr('');
     try {
+      const itemActual = items.find(i => i.id === id) ?? null;
       const res = await fetch(`${NP_API}/savean/entrada/ingresos/${id}/pagar`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getNpToken()}` },
@@ -523,6 +525,7 @@ function NoPagosPanel() {
         setItems(prev => prev.filter(i => i.id !== id));
         setPagandoId(null);
         setComprobante(null);
+        if (itemActual) setPagoConfirmado({ item: itemActual, lugar: lugar.trim(), fecha });
         cargar();
       } else {
         const d = await res.json();
@@ -560,6 +563,113 @@ function NoPagosPanel() {
       }
     } catch { setErrMonto('Error de conexión.'); }
     finally { setGuardandoMonto(false); }
+  };
+
+  const imprimirComprobante = (pc: { item: NoPagoItem; lugar: string; fecha: string }) => {
+    const { item, lugar: pagoLugar, fecha: pagoFecha } = pc;
+    const fechaEmision = new Date(item.fechaHora).toLocaleDateString('es-AR', {
+      day: '2-digit', month: '2-digit', year: 'numeric',
+    });
+    const fechaPagoFmt = new Date(pagoFecha + 'T12:00:00').toLocaleDateString('es-AR', {
+      day: '2-digit', month: '2-digit', year: 'numeric',
+    });
+    const generadoEn = new Date().toLocaleString('es-AR', {
+      day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit',
+    });
+    const monto = item.montoNoPago != null
+      ? `$ ${item.montoNoPago.toLocaleString('es-AR')}`
+      : '—';
+
+    const copiaHtml = (titulo: string) => `
+      <div class="copia">
+        <div class="header">
+          <div>
+            <div class="org">AGENCIA DE CALIDAD SAN JUAN</div>
+            <div class="sistema">Sistema SAVEAN — Control Fitozoosanitario</div>
+          </div>
+          <div class="header-right">
+            <div class="acta-label">ACTA N°</div>
+            <div class="acta-num">${item.numero || '—'}</div>
+          </div>
+        </div>
+        <div class="titulo">COMPROBANTE DE PAGO — ARANCEL FITOSANITARIO</div>
+        <div class="copy-label">${titulo}</div>
+
+        <div class="sello">✓ PAGO ACREDITADO</div>
+
+        <div class="grid2">
+          <div class="campo"><span class="lbl">Fecha de emisión del acta</span><span class="val">${fechaEmision}</span></div>
+          <div class="campo"><span class="lbl">Barrera</span><span class="val">${item.barreraNombre}</span></div>
+          <div class="campo"><span class="lbl">Interesado</span><span class="val">${item.interesadoNombre || '—'}</span></div>
+          <div class="campo"><span class="lbl">Chasis N°</span><span class="val">${item.chasis || '—'}</span></div>
+        </div>
+
+        <div class="monto-box">
+          <div>
+            <div class="monto-lbl">MONTO ABONADO</div>
+            <div class="monto-val">${monto}</div>
+          </div>
+          <div class="pago-detalle">
+            <div class="campo"><span class="lbl">Fecha de pago</span><span class="val-sm">${fechaPagoFmt}</span></div>
+            <div class="campo" style="margin-top:4px"><span class="lbl">Lugar de pago</span><span class="val-sm">${pagoLugar}</span></div>
+          </div>
+        </div>
+
+        <div class="firmas">
+          <div class="firma"><div class="firma-line"></div><div class="firma-label">Firma del responsable</div></div>
+          <div class="firma"><div class="firma-line"></div><div class="firma-label">Firma del interesado</div></div>
+        </div>
+        <div class="footer">Generado el ${generadoEn} · Sistema SAVEAN — Agencia de Calidad San Juan</div>
+      </div>`;
+
+    const html = `<!DOCTYPE html>
+<html lang="es"><head><meta charset="UTF-8"/>
+<title>Comprobante de Pago ${item.numero || ''}</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:Arial,sans-serif;font-size:10px;color:#111;background:#fff}
+  .copia{padding:16px 20px}
+  .header{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:8px}
+  .org{font-size:13px;font-weight:800;color:#1a1a1a}
+  .sistema{font-size:9px;color:#555;margin-top:2px}
+  .header-right{text-align:right}
+  .acta-label{font-size:8px;color:#888;text-transform:uppercase;letter-spacing:.08em}
+  .acta-num{font-size:20px;font-weight:900;color:#15803d;letter-spacing:.05em}
+  .titulo{text-align:center;font-size:10.5px;font-weight:700;text-transform:uppercase;
+          letter-spacing:.04em;border-top:2px solid #15803d;border-bottom:1px solid #e5e7eb;
+          padding:5px 0;margin-bottom:6px}
+  .copy-label{text-align:center;font-size:8px;color:#888;font-style:italic;margin-bottom:10px}
+  .sello{text-align:center;font-size:14px;font-weight:900;color:#15803d;
+         border:2px solid #15803d;border-radius:6px;padding:6px 0;margin-bottom:12px;
+         letter-spacing:.08em}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:5px 12px;padding:0 2px;margin-bottom:12px}
+  .campo{display:flex;flex-direction:column}
+  .lbl{font-size:7.5px;color:#6b7280;text-transform:uppercase;letter-spacing:.05em}
+  .val{font-size:10px;font-weight:600;color:#111;border-bottom:1px solid #d1d5db;padding-bottom:2px;min-height:15px}
+  .val-sm{font-size:11px;font-weight:700;color:#111}
+  .monto-box{display:flex;align-items:center;gap:16px;background:#f0fdf4;border:2px solid #86efac;
+             border-radius:8px;padding:12px 16px;margin-bottom:12px}
+  .monto-lbl{font-size:8px;font-weight:700;text-transform:uppercase;color:#166534}
+  .monto-val{font-size:28px;font-weight:900;color:#16a34a}
+  .pago-detalle{flex:1}
+  .firmas{display:grid;grid-template-columns:1fr 1fr;gap:0 30px;margin:16px 2px 8px}
+  .firma{text-align:center}
+  .firma-line{border-bottom:1px solid #374151;height:36px;margin-bottom:4px}
+  .firma-label{font-size:8px;color:#6b7280}
+  .footer{text-align:center;font-size:7.5px;color:#9ca3af;margin-top:6px}
+  .separador{border:none;border-top:2px dashed #9ca3af;margin:4px 12px}
+  @media print{@page{size:A4;margin:8mm 10mm}}
+</style></head><body>
+  ${copiaHtml('COPIA AGENCIA')}
+  <hr class="separador"/>
+  ${copiaHtml('COPIA INTERESADO')}
+  <script>window.onload=function(){window.print();}<\/script>
+</body></html>`;
+
+    const w = window.open('', '_blank', 'width=900,height=700');
+    if (!w) return;
+    w.document.write(html);
+    w.document.close();
   };
 
   const inputCls = 'w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-transparent bg-white';
@@ -604,6 +714,39 @@ function NoPagosPanel() {
           </button>
         </div>
       </div>
+
+      {/* Banner pago confirmado */}
+      {pagoConfirmado && (
+        <div className="bg-green-50 border border-green-300 rounded-xl px-4 py-4 space-y-3">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <CheckCircle2 size={18} className="text-green-600 shrink-0" />
+              <div>
+                <p className="text-sm font-bold text-green-800">Pago registrado correctamente</p>
+                <p className="text-xs text-green-700 mt-0.5">
+                  {pagoConfirmado.item.interesadoNombre || 'Sin nombre'}
+                  {pagoConfirmado.item.chasis ? ` · Chasis ${pagoConfirmado.item.chasis}` : ''}
+                  {pagoConfirmado.item.montoNoPago != null
+                    ? ` · $${pagoConfirmado.item.montoNoPago.toLocaleString('es-AR')}`
+                    : ''}
+                  {' · '}{pagoConfirmado.lugar}
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={() => setPagoConfirmado(null)}
+              className="text-green-500 hover:text-green-700 text-lg leading-none shrink-0"
+            >×</button>
+          </div>
+          <button
+            onClick={() => imprimirComprobante(pagoConfirmado)}
+            className="flex items-center gap-2 px-4 py-2 bg-green-600 hover:bg-green-700 text-white text-xs font-semibold rounded-lg transition w-full justify-center"
+          >
+            <Printer size={13} />
+            Imprimir comprobante de pago
+          </button>
+        </div>
+      )}
 
       {/* Buscador */}
       {items.length > 0 && (
