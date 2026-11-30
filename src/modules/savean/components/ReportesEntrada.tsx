@@ -55,6 +55,11 @@ function fmtMonto(n: number): string {
   return '$' + n.toLocaleString('es-AR', { minimumFractionDigits: 0 });
 }
 
+function numCsv(n: number | string | undefined | null): string {
+  if (n == null || n === '' || Number(n) === 0) return '';
+  return String(Number(n)).replace('.', ',');
+}
+
 // ── Labels ────────────────────────────────────────────────────────────────────
 
 const TIPO_LABEL: Record<string, string> = {
@@ -124,7 +129,7 @@ function exportarCSV(ingresos: Ingreso[], label: string) {
         ing.interesadoNombre || '', ing.interesadoProvincia || '',
         '', '', '',
         ing.noPago ? 'Sí' : 'No',
-        ing.montoNoPago || '', ing.pagoEstado || '',
+        numCsv(ing.montoNoPago), ing.pagoEstado || '',
       ]);
     } else {
       for (const prod of ing.productos) {
@@ -136,9 +141,9 @@ function exportarCSV(ingresos: Ingreso[], label: string) {
           ing.barreraNombre, ing.inspectorNombre,
           ing.procedenteDe || '', ing.destino || '',
           ing.interesadoNombre || '', ing.interesadoProvincia || '',
-          prod.nombre, prod.cant_bultos || '', prod.kg_totales || '',
+          prod.nombre, numCsv(prod.cant_bultos), numCsv(prod.kg_totales),
           ing.noPago ? 'Sí' : 'No',
-          ing.montoNoPago || '', ing.pagoEstado || '',
+          numCsv(ing.montoNoPago), ing.pagoEstado || '',
         ]);
       }
     }

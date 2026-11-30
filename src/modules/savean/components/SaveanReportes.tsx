@@ -35,6 +35,11 @@ function fmtNum(n: number): string {
   return n.toLocaleString('es-AR');
 }
 
+function numCsv(n: number | string | undefined | null): string {
+  if (n == null || n === '' || Number(n) === 0) return '';
+  return String(Number(n)).replace('.', ',');
+}
+
 function vidDestinoLabel(destinos: string[]): string {
   if (!destinos || destinos.length === 0) return '';
   return destinos.map(d => {
@@ -89,8 +94,8 @@ function exportarCSV(guias: GuiaSavean[], label: string, vidDestinoFiltro: strin
         normalizarEspecie(item.especie),
         fresco,
         item.tipoEnvase ?? '',
-        g.destinoTipo === 'interno' ? kg || '' : '',
-        g.destinoTipo === 'externo' ? kg || '' : '',
+        g.destinoTipo === 'interno' ? numCsv(kg) : '',
+        g.destinoTipo === 'externo' ? numCsv(kg) : '',
         obleas,
         mercado,
         destino,
