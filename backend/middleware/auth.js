@@ -38,4 +38,11 @@ function autenticar(req, res, next) {
   }
 }
 
-module.exports = { autenticar };
+function soloRevisor(req, res, next) {
+  if (req.usuario?.rol !== 'revisor') {
+    return res.status(403).json({ error: 'Acceso denegado' });
+  }
+  next();
+}
+
+module.exports = { autenticar, soloRevisor };

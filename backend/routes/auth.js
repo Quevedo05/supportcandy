@@ -56,8 +56,33 @@ router.post('/login', loginLimiter, async (req, res) => {
       emailAlt ? [emailNorm, emailAlt] : [emailNorm]
     );
 
-    // Same message for not-found and wrong-password to prevent user enumeration
+    // Check revisores if not found in usuarios
     if (rows.length === 0) {
+      const [revisorRows] = await pool.query(
+        'SELECT id, nombre, email, password_hash, activo, programas, visibilidad, estado_minimo FROM usuarios_revisores WHERE email = ?',
+        [emailNorm]
+      );
+      if (revisorRows.length > 0) {
+        const revisor = revisorRows[0];
+        if (!revisor.activo) {
+          return res.status(401).json({ error: 'Usuario inactivo. Contacte al administrador.' });
+        }
+        const passwordValida = await bcrypt.compare(password, revisor.password_hash);
+        if (!passwordValida) {
+          return res.status(401).json({ error: 'Email o contraseña incorrectos' });
+        }
+        const expiresIn = process.env.JWT_EXPIRES_IN || '24h';
+        const token = jwt.sign(
+          { usuarioId: revisor.id, nombre: revisor.nombre, email: revisor.email, rol: 'revisor', modulo: 'revisor' },
+          process.env.JWT_SECRET,
+          { expiresIn }
+        );
+        return res.status(200).json({
+          token,
+          usuario: { usuarioId: revisor.id, nombre: revisor.nombre, email: revisor.email, rol: 'revisor', modulo: 'revisor' },
+          expiresIn: 86400,
+        });
+      }
       return res.status(401).json({ error: 'Email o contraseña incorrectos' });
     }
 

@@ -20,6 +20,8 @@ const feedbackRoutes = require('./routes/feedback');
 const sistemaRoutes = require('./routes/sistema');
 const externalApiRoutes = require('./routes/external-api');
 const creditosRoutes = require('./routes/creditos');
+const adminRevisoresRoutes = require('./routes/admin-revisores');
+const revisorRoutes = require('./routes/revisor');
 
 const app = express();
 const PORT = parseInt(process.env.PORT || '4000', 10);
@@ -112,6 +114,8 @@ app.use('/api/feedback', feedbackRoutes);
 app.use('/api/sistema', sistemaRoutes);
 app.use('/api/external', externalApiRoutes);
 app.use('/api/creditos', creditosRoutes);
+app.use('/api/admin/revisores', adminRevisoresRoutes);
+app.use('/api/revisor', revisorRoutes);
 
 // ─── 404 ─────────────────────────────────────────────────────────────────────
 app.use((_req, res) => {
@@ -292,6 +296,37 @@ async function runMigrations() {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
   console.log('✓ Tabla creditos_publicados lista');
+
+  // Tabla revisores externos
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS usuarios_revisores (
+      id            VARCHAR(36)   NOT NULL PRIMARY KEY,
+      nombre        VARCHAR(255)  NOT NULL,
+      email         VARCHAR(255)  NOT NULL,
+      password_hash VARCHAR(255)  NOT NULL,
+      activo        TINYINT(1)    NOT NULL DEFAULT 1,
+      programas     JSON          NOT NULL,
+      visibilidad   ENUM('desde_inicio','desde_estado') NOT NULL DEFAULT 'desde_inicio',
+      estado_minimo VARCHAR(100)  NULL,
+      creado_en     DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE KEY uq_revisor_email (email)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+  console.log('✓ Tabla usuarios_revisores lista');
+
+  // Tabla decisiones de revisores
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS ticket_revisiones (
+      id          VARCHAR(36)   NOT NULL PRIMARY KEY,
+      ticket_id   VARCHAR(36)   NOT NULL,
+      revisor_id  VARCHAR(36)   NOT NULL,
+      decision    ENUM('aprobado','rechazado') NOT NULL,
+      observacion TEXT          NULL,
+      fecha       DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE KEY uq_ticket_revisor (ticket_id, revisor_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+  console.log('✓ Tabla ticket_revisiones lista');
 }
 
 // ─── Startup ──────────────────────────────────────────────────────────────────

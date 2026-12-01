@@ -1,5 +1,5 @@
-export type RolSistema = 'admin' | 'contribuidor' | 'inspector' | 'supervisor' | 'operativo' | 'sanidad' | 'punto_control' | 'dev' | 'visor_rivadavia';
-export type Modulo = 'tickets' | 'savean' | 'comite';
+export type RolSistema = 'admin' | 'contribuidor' | 'inspector' | 'supervisor' | 'operativo' | 'sanidad' | 'punto_control' | 'dev' | 'visor_rivadavia' | 'revisor';
+export type Modulo = 'tickets' | 'savean' | 'comite' | 'revisor';
 
 export interface Usuario {
   id: string;

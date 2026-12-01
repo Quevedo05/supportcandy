@@ -9,6 +9,7 @@ const DevPanel          = lazy(() => import('./components/DevPanel').then(m => (
 const ActivarCuenta     = lazy(() => import('./components/ActivarCuenta').then(m => ({ default: m.ActivarCuenta })));
 const ComiteDashboard   = lazy(() => import('./components/ComiteDashboard').then(m => ({ default: m.ComiteDashboard })));
 const FormularioPublico = lazy(() => import('./components/FormularioPublico').then(m => ({ default: m.FormularioPublico })));
+const RevisorApp        = lazy(() => import('./components/RevisorApp').then(m => ({ default: m.RevisorApp })));
 import { CheckCircle2, XCircle, Clock, AlertCircle, ArrowLeft, User, Truck, Package, Shield } from 'lucide-react';
 import { FeedbackWidget } from './components/FeedbackWidget';
 
@@ -177,6 +178,7 @@ function AppContent() {
   if (!usuario) return <LoginPage />;
 
   if (usuario.rol === 'dev') return <EtapasProvider><DevPanel /></EtapasProvider>;
+  if (usuario.modulo === 'revisor') return <RevisorApp />;
 
   return (
     <>

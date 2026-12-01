@@ -2,8 +2,9 @@ import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useFormularios } from '../context/FormulariosContext';
 import { useEtapas, type Etapa } from '../context/EtapasContext';
-import { X, Plus, Trash2, Eye, EyeOff, Users, FileText, Mail, CheckCircle2, ShieldCheck, KeyRound, Settings, ChevronUp, ChevronDown, Pencil } from 'lucide-react';
+import { X, Plus, Trash2, Eye, EyeOff, Users, FileText, Mail, CheckCircle2, ShieldCheck, KeyRound, Settings, ChevronUp, ChevronDown, Pencil, UserCheck } from 'lucide-react';
 import { FormulariosPanel } from './FormulariosPanel';
+import { RevisoresPanel } from './RevisoresPanel';
 
 const PALETA_COLORES = [
   { color: '#F97316', bg: '#FFF7ED', nombre: 'Naranja' },
@@ -41,7 +42,7 @@ export function AdminPanel() {
   const [usuariosDB, setUsuariosDB] = useState<UsuarioDB[]>([]);
   const [cargandoUsuarios, setCargandoUsuarios] = useState(true);
   const [mostrarModal, setMostrarModal] = useState(false);
-  const [seccionActiva, setSeccionActiva] = useState<'usuarios' | 'formularios' | 'configuracion'>('usuarios');
+  const [seccionActiva, setSeccionActiva] = useState<'usuarios' | 'formularios' | 'configuracion' | 'revisores'>('usuarios');
 
   // ── Estado para la sección de etapas ──────────────────────────────────────
   const [modalEtapa, setModalEtapa] = useState<{
@@ -346,6 +347,17 @@ export function AdminPanel() {
         >
           <Settings size={20} />
           Configuración
+        </button>
+        <button
+          onClick={() => setSeccionActiva('revisores')}
+          className={`flex items-center gap-2 px-6 py-3 font-medium transition duration-200 border-b-2 ${
+            seccionActiva === 'revisores'
+              ? 'border-blue-600 text-blue-600'
+              : 'border-transparent text-gray-600 hover:text-gray-900'
+          }`}
+        >
+          <UserCheck size={20} />
+          Revisores
         </button>
       </div>
 
@@ -669,6 +681,10 @@ export function AdminPanel() {
         </>
       ) : seccionActiva === 'formularios' ? (
         <FormulariosPanel />
+      ) : seccionActiva === 'revisores' ? (
+        <RevisoresPanel
+          programasDisponibles={[...new Set(formularios.map(f => f.programa).filter(Boolean))]}
+        />
       ) : (
         /* ── SECCIÓN CONFIGURACIÓN ─────────────────────────────────────── */
         <div className="space-y-6">
