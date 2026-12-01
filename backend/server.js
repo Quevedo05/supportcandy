@@ -19,6 +19,7 @@ const configRoutes = require('./routes/config');
 const feedbackRoutes = require('./routes/feedback');
 const sistemaRoutes = require('./routes/sistema');
 const externalApiRoutes = require('./routes/external-api');
+const creditosRoutes = require('./routes/creditos');
 
 const app = express();
 const PORT = parseInt(process.env.PORT || '4000', 10);
@@ -110,6 +111,7 @@ app.use('/api/config', configRoutes);
 app.use('/api/feedback', feedbackRoutes);
 app.use('/api/sistema', sistemaRoutes);
 app.use('/api/external', externalApiRoutes);
+app.use('/api/creditos', creditosRoutes);
 
 // ─── 404 ─────────────────────────────────────────────────────────────────────
 app.use((_req, res) => {
@@ -274,6 +276,22 @@ async function runMigrations() {
     // ER_DUP_FIELDNAME (1060) = columna ya existe, ignorar
     if (err.code !== 'ER_DUP_FIELDNAME') console.error('⚠ No se pudo agregar pago_comprobante_url:', err.message);
   }
+
+  // Tabla créditos publicados (portal de créditos)
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS creditos_publicados (
+      id          VARCHAR(36)   NOT NULL PRIMARY KEY,
+      nombre      VARCHAR(255)  NOT NULL,
+      descripcion TEXT          NULL,
+      monto       VARCHAR(100)  NULL,
+      condiciones VARCHAR(255)  NULL,
+      url_externa VARCHAR(500)  NOT NULL,
+      activo      TINYINT(1)    NOT NULL DEFAULT 0,
+      orden       INT           NOT NULL DEFAULT 0,
+      creado_en   DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+  console.log('✓ Tabla creditos_publicados lista');
 }
 
 // ─── Startup ──────────────────────────────────────────────────────────────────

@@ -5,10 +5,11 @@ import { EtapasProvider } from '../context/EtapasContext';
 import AgenciaCalidadDashboard from '../AgenciaCalidadDashboard';
 import { AdminPanel } from './AdminPanel';
 import { FormulariosPanel } from './FormulariosPanel';
+import { CreditosPanel } from './CreditosPanel';
 import { NavBar } from './NavBar';
 import { Header } from './Header';
 
-type Seccion = 'dashboard' | 'formularios' | 'admin';
+type Seccion = 'dashboard' | 'formularios' | 'creditos' | 'admin';
 
 function TicketsAppContent() {
   const { usuario } = useAuth();
@@ -19,6 +20,8 @@ function TicketsAppContent() {
     switch (seccionActiva) {
       case 'formularios':
         return <FormulariosPanel />;
+      case 'creditos':
+        return <CreditosPanel />;
       case 'admin':
         return (usuario?.rol === 'admin' || usuario?.rol === 'dev') ? <AdminPanel /> : <AgenciaCalidadDashboard />;
       case 'dashboard':
