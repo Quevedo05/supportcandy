@@ -246,6 +246,133 @@ export const PRESET_FM_JURIDICA: PresetFormulario = {
   ].sort((a, b) => a.orden - b.orden),
 };
 
+// ─── PEQUEÑOS EMPRENDEDORES DE RIVADAVIA ─────────────────────────────────────
+
+const SELECTOR_PROVEEDORES_RIVADAVIA = 'cf_numero_de_proveedores';
+
+const DEPARTAMENTOS_SJ = [
+  'Capital', 'Rivadavia', 'Rawson', 'Santa Lucía', 'Chimbas', 'Pocito',
+  'Caucete', 'Albardón', 'Sarmiento', 'Jáchal', '25 de Mayo', '9 de Julio',
+  'San Martín', 'Iglesia', 'Calingasta', 'Angaco', 'Valle Fértil', 'Ullum', 'Zonda',
+];
+
+const RUBROS_RIVADAVIA = [
+  'Alimentos', 'Bebidas', 'Textil', 'Servicios',
+  'Trabajo en madera, vidrio y cerámica', 'Calzados', 'TICs',
+  'Arte, diseño y decoración', 'Turismo', 'Educación', 'Salud', 'Otra',
+];
+
+export const PRESET_RIVADAVIA: PresetFormulario = {
+  info: {
+    nombre: 'Pequeños Emprendedores de Rivadavia',
+    programa: 'Pequeños Emprendedores de Rivadavia',
+    personasFisicas: true,
+    personasJuridicas: false,
+    activo: false,
+  },
+  campos: [
+    // ── Datos del solicitante ──────────────────────────────────────────────────
+    c('Nombre y Apellido', 'texto', true, 1, { placeholder: 'Ej: Juan García', descripcion: 'Datos del solicitante' }),
+    c('CUIT/CUIL', 'texto', true, 2, { placeholder: 'Ej: 20-12345678-9', descripcion: 'Datos del solicitante' }),
+    c('Teléfono celular', 'texto', true, 3, { placeholder: 'Ej: 2644000000', descripcion: 'Datos del solicitante' }),
+    c('Correo electrónico', 'texto', true, 4, { placeholder: 'Ej: ejemplo@correo.com', descripcion: 'Datos del solicitante' }),
+
+    // ── Datos del emprendimiento ──────────────────────────────────────────────
+    c('Domicilio donde desarrolla su emprendimiento', 'texto', true, 5, { placeholder: 'Calle, número, barrio', descripcion: 'Datos del emprendimiento' }),
+    c('Departamento', 'selector', true, 6, { opciones: DEPARTAMENTOS_SJ, descripcion: 'Datos del emprendimiento' }),
+    c('Actividad que desarrolla', 'texto', true, 7, {
+      placeholder: 'Mencione la actividad que figura en su constancia de inscripción en ARCA',
+      descripcion: 'Datos del emprendimiento',
+    }),
+    c('Fecha de inicio de actividades', 'fecha', true, 8, { descripcion: 'Datos del emprendimiento' }),
+    c('Rubro del emprendimiento', 'selector', true, 9, { opciones: RUBROS_RIVADAVIA, descripcion: 'Datos del emprendimiento' }),
+    c('Descripción del proyecto', 'textarea', true, 10, {
+      placeholder: 'Describa el problema que soluciona, el producto/servicio que ofrece, cómo lo produce/ofrece y si tiene ventas ya realizadas',
+      descripcion: 'Datos del emprendimiento',
+    }),
+    c('Equipo de trabajo del emprendimiento', 'textarea', false, 11, {
+      placeholder: 'Describa brevemente el rol de cada miembro del equipo. Si no cuenta con equipo, indíquelo',
+      descripcion: 'Datos del emprendimiento',
+    }),
+    c('Impacto que genera su proyecto', 'textarea', true, 12, {
+      placeholder: 'Describa el impacto social, ambiental y/o económico de su emprendimiento',
+      descripcion: 'Datos del emprendimiento',
+    }),
+    c('Destino de aplicación de los fondos solicitados', 'textarea', true, 13, {
+      placeholder: 'Describa qué desea adquirir con los fondos solicitados',
+      descripcion: 'Datos del emprendimiento',
+    }),
+    c('¿Cómo ayudarían las adquisiciones a su emprendimiento?', 'textarea', true, 14, {
+      descripcion: 'Datos del emprendimiento',
+    }),
+
+    // ── Documentación del solicitante ─────────────────────────────────────────
+    c('Foto del emprendimiento 1', 'archivo', true, 15, { descripcion: 'Documentación del solicitante' }),
+    c('Foto del emprendimiento 2', 'archivo', false, 16, { descripcion: 'Documentación del solicitante' }),
+    c('Foto del emprendimiento 3', 'archivo', false, 17, { descripcion: 'Documentación del solicitante' }),
+    c('Copia de DNI / LC / LE / CE', 'archivo', true, 18, { descripcion: 'Documentación del solicitante' }),
+    c('Constancia de inscripción en ARCA (si corresponde)', 'archivo', false, 19, { descripcion: 'Documentación del solicitante' }),
+
+    // ── Proveedores ───────────────────────────────────────────────────────────
+    c('Número de proveedores', 'selector', true, 20, {
+      opciones: ['1', '2', '3', '4'],
+      descripcion: 'Documentación de proveedores',
+    }),
+
+    c('Presupuesto Proveedor 1', 'archivo', true, 21, {
+      descripcion: 'Documentación de proveedores',
+      condicion: { campo: SELECTOR_PROVEEDORES_RIVADAVIA, valor: ['1', '2', '3', '4'] },
+    }),
+    c('CBU/CVU Proveedor 1', 'archivo', true, 22, {
+      descripcion: 'Documentación de proveedores',
+      condicion: { campo: SELECTOR_PROVEEDORES_RIVADAVIA, valor: ['1', '2', '3', '4'] },
+    }),
+    c('Constancia ARCA Proveedor 1', 'archivo', true, 23, {
+      descripcion: 'Documentación de proveedores',
+      condicion: { campo: SELECTOR_PROVEEDORES_RIVADAVIA, valor: ['1', '2', '3', '4'] },
+    }),
+
+    c('Presupuesto Proveedor 2', 'archivo', false, 24, {
+      descripcion: 'Documentación de proveedores',
+      condicion: { campo: SELECTOR_PROVEEDORES_RIVADAVIA, valor: ['2', '3', '4'] },
+    }),
+    c('CBU/CVU Proveedor 2', 'archivo', false, 25, {
+      descripcion: 'Documentación de proveedores',
+      condicion: { campo: SELECTOR_PROVEEDORES_RIVADAVIA, valor: ['2', '3', '4'] },
+    }),
+    c('Constancia ARCA Proveedor 2', 'archivo', false, 26, {
+      descripcion: 'Documentación de proveedores',
+      condicion: { campo: SELECTOR_PROVEEDORES_RIVADAVIA, valor: ['2', '3', '4'] },
+    }),
+
+    c('Presupuesto Proveedor 3', 'archivo', false, 27, {
+      descripcion: 'Documentación de proveedores',
+      condicion: { campo: SELECTOR_PROVEEDORES_RIVADAVIA, valor: ['3', '4'] },
+    }),
+    c('CBU/CVU Proveedor 3', 'archivo', false, 28, {
+      descripcion: 'Documentación de proveedores',
+      condicion: { campo: SELECTOR_PROVEEDORES_RIVADAVIA, valor: ['3', '4'] },
+    }),
+    c('Constancia ARCA Proveedor 3', 'archivo', false, 29, {
+      descripcion: 'Documentación de proveedores',
+      condicion: { campo: SELECTOR_PROVEEDORES_RIVADAVIA, valor: ['3', '4'] },
+    }),
+
+    c('Presupuesto Proveedor 4', 'archivo', false, 30, {
+      descripcion: 'Documentación de proveedores',
+      condicion: { campo: SELECTOR_PROVEEDORES_RIVADAVIA, valor: ['4'] },
+    }),
+    c('CBU/CVU Proveedor 4', 'archivo', false, 31, {
+      descripcion: 'Documentación de proveedores',
+      condicion: { campo: SELECTOR_PROVEEDORES_RIVADAVIA, valor: ['4'] },
+    }),
+    c('Constancia ARCA Proveedor 4', 'archivo', false, 32, {
+      descripcion: 'Documentación de proveedores',
+      condicion: { campo: SELECTOR_PROVEEDORES_RIVADAVIA, valor: ['4'] },
+    }),
+  ].sort((a, b) => a.orden - b.orden),
+};
+
 export const PRESETS_DISPONIBLES: { key: string; label: string; tag: string; preset: PresetFormulario }[] = [
   {
     key: 'dm_fisica',
@@ -270,5 +397,11 @@ export const PRESETS_DISPONIBLES: { key: string; label: string; tag: string; pre
     label: 'Formalización Minera — Persona Jurídica',
     tag: 'ANR · hasta $8M · Sin devolución',
     preset: PRESET_FM_JURIDICA,
+  },
+  {
+    key: 'rivadavia',
+    label: 'Pequeños Emprendedores de Rivadavia',
+    tag: 'ANR · hasta $1.250.000 · Sin devolución · Solo Rivadavia',
+    preset: PRESET_RIVADAVIA,
   },
 ];
