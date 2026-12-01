@@ -96,12 +96,15 @@ router.post('/crear-desde-formulario', crearTicketLimiter, async (req, res) => {
       ciudadanoEmail: _emailB,
       telefonoCiudadano: _telA,
       ciudadanoTelefono: _telB,
+      ciudadanoDni: _dniA,
+      ciudadano_dni: _dniB,
       descripcion,
     } = req.body;
 
     const nombreCiudadano = _nombreA || _nombreB;
     const emailCiudadano = _emailA || _emailB;
     const telefonoCiudadano = _telA || _telB;
+    const ciudadanoDni = _dniA || _dniB || null;
 
     const errores = {};
     if (!formularioId || typeof formularioId !== 'string') {
@@ -146,8 +149,8 @@ router.post('/crear-desde-formulario', crearTicketLimiter, async (req, res) => {
       const [result] = await conn.query(
         `INSERT INTO tickets
            (ticketId, titulo, descripcion, estado, prioridad, formularioId,
-            ciudadano_nombre, ciudadano_email, ciudadano_telefono)
-         VALUES (?, ?, ?, 'abierto', 'media', ?, ?, ?, ?)`,
+            ciudadano_nombre, ciudadano_email, ciudadano_telefono, ciudadano_dni)
+         VALUES (?, ?, ?, 'abierto', 'media', ?, ?, ?, ?, ?)`,
         [
           ticketId,
           titulo,
@@ -156,6 +159,7 @@ router.post('/crear-desde-formulario', crearTicketLimiter, async (req, res) => {
           nombreCiudadano.trim(),
           emailCiudadano.trim().toLowerCase(),
           telefonoCiudadano ? telefonoCiudadano.trim() : null,
+          ciudadanoDni ? ciudadanoDni.trim() : null,
         ]
       );
       idSeq = result.insertId;

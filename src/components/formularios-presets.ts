@@ -24,6 +24,9 @@ function c(
 
 // ─── DESARROLLO MINERO ────────────────────────────────────────────────────────
 
+const SELECTOR_PROVEEDORES_DM = 'cf_numero_de_proveedores_tramo_70';
+const SELECTOR_PROVEEDORES_FM = 'cf_numero_de_proveedores';
+
 const CAMPOS_DM_COMUN: Omit<CampoFormulario, 'id'>[] = [
   c('Departamento donde desarrolla la actividad minera', 'selector', true, 7, {
     opciones: ['IGLESIA', 'CALINGASTA', 'VALLE FÉRTIL', 'JÁCHAL', 'SARMIENTO', 'ANGACO'],
@@ -53,12 +56,37 @@ const CAMPOS_DM_COMUN: Omit<CampoFormulario, 'id'>[] = [
   c('Certificado vigente de inscripción en el Registro de Productores, Comerciantes e Industriales Mineros (Ministerio de Minería de San Juan)', 'archivo', true, 16, {
     descripcion: 'Documentación del solicitante',
   }),
-  c('Presupuesto Formal Proveedor 1 (Tramo 70%)', 'archivo', true, 17, { descripcion: 'Documentación de proveedores — Tramo 70%' }),
-  c('Presupuesto Formal Proveedor 2 (Tramo 70%)', 'archivo', false, 18, { descripcion: 'Documentación de proveedores — Tramo 70%' }),
-  c('Presupuesto Formal Proveedor 3 (Tramo 70%)', 'archivo', false, 19, { descripcion: 'Documentación de proveedores — Tramo 70%' }),
-  c('Presupuesto Formal Proveedor 4 (Tramo 70%)', 'archivo', false, 20, { descripcion: 'Documentación de proveedores — Tramo 70%' }),
-  c('Constancia de inscripción en ARCA del proveedor (Tramo 70%)', 'archivo', true, 21, { descripcion: 'Documentación de proveedores — Tramo 70%' }),
-  c('Constancia de CBU del proveedor (Tramo 70%)', 'archivo', true, 22, { descripcion: 'Documentación de proveedores — Tramo 70%' }),
+
+  // Selector de cantidad de proveedores — controla qué presupuestos se muestran
+  c('Número de proveedores (Tramo 70%)', 'selector', true, 16.5, {
+    opciones: ['1', '2', '3', '4'],
+    descripcion: 'Documentación de proveedores — Tramo 70%',
+  }),
+
+  c('Presupuesto Formal Proveedor 1 (Tramo 70%)', 'archivo', true, 17, {
+    descripcion: 'Documentación de proveedores — Tramo 70%',
+    condicion: { campo: SELECTOR_PROVEEDORES_DM, valor: ['1', '2', '3', '4'] },
+  }),
+  c('Presupuesto Formal Proveedor 2 (Tramo 70%)', 'archivo', false, 18, {
+    descripcion: 'Documentación de proveedores — Tramo 70%',
+    condicion: { campo: SELECTOR_PROVEEDORES_DM, valor: ['2', '3', '4'] },
+  }),
+  c('Presupuesto Formal Proveedor 3 (Tramo 70%)', 'archivo', false, 19, {
+    descripcion: 'Documentación de proveedores — Tramo 70%',
+    condicion: { campo: SELECTOR_PROVEEDORES_DM, valor: ['3', '4'] },
+  }),
+  c('Presupuesto Formal Proveedor 4 (Tramo 70%)', 'archivo', false, 20, {
+    descripcion: 'Documentación de proveedores — Tramo 70%',
+    condicion: { campo: SELECTOR_PROVEEDORES_DM, valor: ['4'] },
+  }),
+  c('Constancia de inscripción en ARCA del proveedor (Tramo 70%)', 'archivo', true, 21, {
+    descripcion: 'Documentación de proveedores — Tramo 70%',
+    condicion: { campo: SELECTOR_PROVEEDORES_DM, valor: ['1', '2', '3', '4'] },
+  }),
+  c('Constancia de CBU del proveedor (Tramo 70%)', 'archivo', true, 22, {
+    descripcion: 'Documentación de proveedores — Tramo 70%',
+    condicion: { campo: SELECTOR_PROVEEDORES_DM, valor: ['1', '2', '3', '4'] },
+  }),
   c('Presupuesto para Tramo 30% (capital de trabajo / gastos directos)', 'archivo', false, 23, { descripcion: 'Tramo 30% — Desembolso al beneficiario' }),
   c('Constancia CBU de la cuenta bancaria del beneficiario (Tramo 30%)', 'archivo', true, 24, { descripcion: 'Tramo 30% — Desembolso al beneficiario' }),
   c('Garantía — Copia del Cheque de Pago Diferido', 'archivo', true, 25, { descripcion: 'Garantía' }),
@@ -67,7 +95,7 @@ const CAMPOS_DM_COMUN: Omit<CampoFormulario, 'id'>[] = [
 export const PRESET_DM_FISICA: PresetFormulario = {
   info: {
     nombre: 'Desarrollo Minero — Persona Física',
-    programa: 'DESARROLLO MINERO',
+    programa: 'Desarrollo Minero — Persona Física',
     personasFisicas: true,
     personasJuridicas: false,
     activo: false,
@@ -88,7 +116,7 @@ export const PRESET_DM_FISICA: PresetFormulario = {
 export const PRESET_DM_JURIDICA: PresetFormulario = {
   info: {
     nombre: 'Desarrollo Minero — Persona Jurídica',
-    programa: 'DESARROLLO MINERO',
+    programa: 'Desarrollo Minero — Persona Jurídica',
     personasFisicas: false,
     personasJuridicas: true,
     activo: false,
@@ -140,18 +168,43 @@ const CAMPOS_FM_COMUN: Omit<CampoFormulario, 'id'>[] = [
   c('Proyecto con descripción general de la actividad, minerales a extraer y servicios a requerir', 'archivo', true, 16, {
     descripcion: 'Documentación del solicitante',
   }),
-  c('Presupuesto Formal Proveedor 1', 'archivo', true, 17, { descripcion: 'Documentación de proveedores (hasta 4)' }),
-  c('Presupuesto Formal Proveedor 2', 'archivo', false, 18, { descripcion: 'Documentación de proveedores (hasta 4)' }),
-  c('Presupuesto Formal Proveedor 3', 'archivo', false, 19, { descripcion: 'Documentación de proveedores (hasta 4)' }),
-  c('Presupuesto Formal Proveedor 4', 'archivo', false, 20, { descripcion: 'Documentación de proveedores (hasta 4)' }),
-  c('Constancia de inscripción en ARCA del proveedor', 'archivo', true, 21, { descripcion: 'Documentación de proveedores (hasta 4)' }),
-  c('Constancia de CBU del proveedor', 'archivo', true, 22, { descripcion: 'Documentación de proveedores (hasta 4)' }),
+
+  // Selector de cantidad de proveedores
+  c('Número de proveedores', 'selector', true, 16.5, {
+    opciones: ['1', '2', '3', '4'],
+    descripcion: 'Documentación de proveedores (hasta 4)',
+  }),
+
+  c('Presupuesto Formal Proveedor 1', 'archivo', true, 17, {
+    descripcion: 'Documentación de proveedores (hasta 4)',
+    condicion: { campo: SELECTOR_PROVEEDORES_FM, valor: ['1', '2', '3', '4'] },
+  }),
+  c('Presupuesto Formal Proveedor 2', 'archivo', false, 18, {
+    descripcion: 'Documentación de proveedores (hasta 4)',
+    condicion: { campo: SELECTOR_PROVEEDORES_FM, valor: ['2', '3', '4'] },
+  }),
+  c('Presupuesto Formal Proveedor 3', 'archivo', false, 19, {
+    descripcion: 'Documentación de proveedores (hasta 4)',
+    condicion: { campo: SELECTOR_PROVEEDORES_FM, valor: ['3', '4'] },
+  }),
+  c('Presupuesto Formal Proveedor 4', 'archivo', false, 20, {
+    descripcion: 'Documentación de proveedores (hasta 4)',
+    condicion: { campo: SELECTOR_PROVEEDORES_FM, valor: ['4'] },
+  }),
+  c('Constancia de inscripción en ARCA del proveedor', 'archivo', true, 21, {
+    descripcion: 'Documentación de proveedores (hasta 4)',
+    condicion: { campo: SELECTOR_PROVEEDORES_FM, valor: ['1', '2', '3', '4'] },
+  }),
+  c('Constancia de CBU del proveedor', 'archivo', true, 22, {
+    descripcion: 'Documentación de proveedores (hasta 4)',
+    condicion: { campo: SELECTOR_PROVEEDORES_FM, valor: ['1', '2', '3', '4'] },
+  }),
 ];
 
 export const PRESET_FM_FISICA: PresetFormulario = {
   info: {
     nombre: 'Formalización Minera — Persona Física',
-    programa: 'FORMALIZACIÓN MINERA',
+    programa: 'Formalización Minera — Persona Física',
     personasFisicas: true,
     personasJuridicas: false,
     activo: false,
@@ -172,7 +225,7 @@ export const PRESET_FM_FISICA: PresetFormulario = {
 export const PRESET_FM_JURIDICA: PresetFormulario = {
   info: {
     nombre: 'Formalización Minera — Persona Jurídica',
-    programa: 'FORMALIZACIÓN MINERA',
+    programa: 'Formalización Minera — Persona Jurídica',
     personasFisicas: false,
     personasJuridicas: true,
     activo: false,

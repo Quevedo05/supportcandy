@@ -3,11 +3,12 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { EtapasProvider } from './context/EtapasContext';
 import { LoginPage } from './components/LoginPage';
 
-const TicketsApp      = lazy(() => import('./components/TicketsApp').then(m => ({ default: m.TicketsApp })));
-const SaveanApp       = lazy(() => import('./modules/savean/SaveanApp').then(m => ({ default: m.SaveanApp })));
-const DevPanel        = lazy(() => import('./components/DevPanel').then(m => ({ default: m.DevPanel })));
-const ActivarCuenta   = lazy(() => import('./components/ActivarCuenta').then(m => ({ default: m.ActivarCuenta })));
-const ComiteDashboard = lazy(() => import('./components/ComiteDashboard').then(m => ({ default: m.ComiteDashboard })));
+const TicketsApp        = lazy(() => import('./components/TicketsApp').then(m => ({ default: m.TicketsApp })));
+const SaveanApp         = lazy(() => import('./modules/savean/SaveanApp').then(m => ({ default: m.SaveanApp })));
+const DevPanel          = lazy(() => import('./components/DevPanel').then(m => ({ default: m.DevPanel })));
+const ActivarCuenta     = lazy(() => import('./components/ActivarCuenta').then(m => ({ default: m.ActivarCuenta })));
+const ComiteDashboard   = lazy(() => import('./components/ComiteDashboard').then(m => ({ default: m.ComiteDashboard })));
+const FormularioPublico = lazy(() => import('./components/FormularioPublico').then(m => ({ default: m.FormularioPublico })));
 import { CheckCircle2, XCircle, Clock, AlertCircle, ArrowLeft, User, Truck, Package, Shield } from 'lucide-react';
 import { FeedbackWidget } from './components/FeedbackWidget';
 
@@ -169,6 +170,9 @@ function AppContent() {
 
   const verificarToken = params.get('verificar');
   if (verificarToken) return <GuiaVerificacion token={verificarToken} />;
+
+  const solicitarKey = params.get('solicitar');
+  if (solicitarKey) return <FormularioPublico programaKey={solicitarKey} />;
 
   if (!usuario) return <LoginPage />;
 
