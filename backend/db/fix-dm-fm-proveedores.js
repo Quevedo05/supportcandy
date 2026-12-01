@@ -62,8 +62,7 @@ async function main() {
 
   const [rows] = await pool.query(
     `SELECT formularioId, programa FROM formularios
-     WHERE (programa LIKE '%Desarrollo Minero%' OR programa LIKE '%Formali%Minera%')
-     AND activo = 1`
+     WHERE (programa LIKE '%Desarrollo Minero%' OR programa LIKE '%Formali%Minera%')`
   );
 
   if (!rows.length) { console.log('No se encontraron formularios activos de DM o FM.'); await pool.end(); return; }
