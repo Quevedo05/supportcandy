@@ -98,12 +98,24 @@ export function SaveanAdmin() {
   const [guiaVista, setGuiaVista]                 = useState<GuiaSavean | null>(null);
   const [kpiModal, setKpiModal]                   = useState<{ title: string; guias: GuiaSavean[] } | null>(null);
   const [fechaFiltro, setFechaFiltro]             = useState(hoyISO());
+  const [fechaFijadaManual, setFechaFijadaManual] = useState(false);
   const [busquedaPendientes, setBusquedaPendientes] = useState('');
   const [verTodasGuias, setVerTodasGuias]         = useState(false);
   const [verTodasPendientes, setVerTodasPendientes] = useState(false);
   const [ultimaAct, setUltimaAct]                 = useState(() => new Date());
 
   useEffect(() => { setUltimaAct(new Date()); }, [guias]);
+
+  // Auto-avanza la fecha a hoy al montar y cada vez que el usuario vuelve a la pestaña,
+  // salvo que haya elegido una fecha histórica manualmente.
+  useEffect(() => {
+    const avanzar = () => {
+      if (!fechaFijadaManual) setFechaFiltro(hoyISO());
+    };
+    avanzar();
+    document.addEventListener('visibilitychange', avanzar);
+    return () => document.removeEventListener('visibilitychange', avanzar);
+  }, [fechaFijadaManual]);
 
   // ── KPIs (basados en fecha local) ─────────────────────────────────────────
   const hoy = hoyISO();
@@ -234,30 +246,22 @@ export function SaveanAdmin() {
         <input
           type="date"
           value={fechaFiltro}
-          onChange={e => setFechaFiltro(e.target.value)}
+          onChange={e => { setFechaFiltro(e.target.value); setFechaFijadaManual(e.target.value !== hoyISO()); }}
           className="border border-gray-300 rounded px-3 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-gray-400"
         />
         <button
-          onClick={() => setFechaFiltro(hoyISO())}
+          onClick={() => { setFechaFiltro(hoyISO()); setFechaFijadaManual(false); }}
           className="flex items-center justify-center gap-1.5 bg-gray-800 hover:bg-gray-700 text-white text-xs font-semibold px-4 py-1.5 rounded transition whitespace-nowrap"
         >
           Hoy
         </button>
         <button
-          onClick={() => { recargar(); setFechaFiltro(hoyISO()); }}
+          onClick={() => { recargar(); setFechaFiltro(hoyISO()); setFechaFijadaManual(false); }}
           className="flex items-center justify-center gap-1.5 border border-gray-300 hover:bg-gray-100 text-gray-600 text-xs font-semibold px-3 py-1.5 rounded transition whitespace-nowrap"
           title="Recargar todos los datos desde el servidor"
         >
           <RefreshCw size={12} /> Recargar
         </button>
-        {fechaFiltro < hoy && (
-          <span className="flex items-center gap-1.5 text-xs text-amber-700 bg-amber-50 border border-amber-200 px-3 py-1 rounded">
-            Mostrando {formatFecha(fechaFiltro)} —{' '}
-            <button className="underline font-semibold" onClick={() => setFechaFiltro(hoyISO())}>
-              Ver hoy
-            </button>
-          </span>
-        )}
         <span className="text-xs text-gray-400 ml-auto">
           Cargado: {ultimaAct.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
         </span>
