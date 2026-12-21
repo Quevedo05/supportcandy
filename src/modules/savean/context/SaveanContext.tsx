@@ -11,6 +11,9 @@ export function SaveanProvider({ children }: { children: ReactNode }) {
   const [usuariosSavean, setUsuariosSavean] = useState<UsuarioSavean[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorCarga, setErrorCarga] = useState<string | undefined>(undefined);
+  const [recargarKey, setRecargarKey] = useState(0);
+
+  const recargar = () => setRecargarKey(k => k + 1);
 
   useEffect(() => {
     if (httpClient.isUsingLocalStorage()) {
@@ -18,6 +21,8 @@ export function SaveanProvider({ children }: { children: ReactNode }) {
       setLoading(false);
       return;
     }
+    setLoading(true);
+    setErrorCarga(undefined);
     Promise.all([
       httpClient.get<{ guias: GuiaSavean[] }>('/savean/guias')
         .then(({ guias: list }) => setGuias(list))
@@ -38,7 +43,8 @@ export function SaveanProvider({ children }: { children: ReactNode }) {
         .then(({ usuarios: list }) => setUsuariosSavean(list))
         .catch((err: unknown) => { console.error('[SaveanContext] Error cargando usuarios savean:', err); }),
     ]).finally(() => setLoading(false));
-  }, []);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recargarKey]);
 
   const crearGuia = async (
     data: Omit<GuiaSavean, 'id' | 'numero' | 'token' | 'estado' | 'fechaEmision' | 'fechaVencimiento'>
@@ -94,6 +100,7 @@ export function SaveanProvider({ children }: { children: ReactNode }) {
       crearGuia, verificarGuia, denegarGuia, modificarYVerificarGuia,
       obtenerGuia, obtenerGuiaPorNumero,
       agregarBarrerista, desactivarBarrerista, eliminarBarrerista, agregarBarrera,
+      recargar,
     }}>
       {children}
     </SaveanContext.Provider>

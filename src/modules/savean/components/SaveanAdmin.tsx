@@ -93,7 +93,7 @@ function EstadoBadge({ estado }: { estado: string }) {
 
 // ─── Componente principal ─────────────────────────────────────────────────────
 export function SaveanAdmin() {
-  const { guias, barreras, usuariosSavean } = useSavean();
+  const { guias, barreras, usuariosSavean, recargar } = useSavean();
 
   const [guiaVista, setGuiaVista]                 = useState<GuiaSavean | null>(null);
   const [kpiModal, setKpiModal]                   = useState<{ title: string; guias: GuiaSavean[] } | null>(null);
@@ -241,10 +241,25 @@ export function SaveanAdmin() {
           onClick={() => setFechaFiltro(hoyISO())}
           className="flex items-center justify-center gap-1.5 bg-gray-800 hover:bg-gray-700 text-white text-xs font-semibold px-4 py-1.5 rounded transition whitespace-nowrap"
         >
-          <RefreshCw size={12} /> Hoy
+          Hoy
         </button>
+        <button
+          onClick={() => { recargar(); setFechaFiltro(hoyISO()); }}
+          className="flex items-center justify-center gap-1.5 border border-gray-300 hover:bg-gray-100 text-gray-600 text-xs font-semibold px-3 py-1.5 rounded transition whitespace-nowrap"
+          title="Recargar todos los datos desde el servidor"
+        >
+          <RefreshCw size={12} /> Recargar
+        </button>
+        {fechaFiltro < hoy && (
+          <span className="flex items-center gap-1.5 text-xs text-amber-700 bg-amber-50 border border-amber-200 px-3 py-1 rounded">
+            Mostrando {formatFecha(fechaFiltro)} —{' '}
+            <button className="underline font-semibold" onClick={() => setFechaFiltro(hoyISO())}>
+              Ver hoy
+            </button>
+          </span>
+        )}
         <span className="text-xs text-gray-400 ml-auto">
-          Actualización cada 30s · última: {ultimaAct.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+          Cargado: {ultimaAct.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
         </span>
       </div>
 
@@ -304,7 +319,11 @@ export function SaveanAdmin() {
 
         {/* Izquierda: personal activo (barreristas + inspectores unificado) */}
         <div className="bg-white border border-gray-200 p-4">
-          <SectionHeader title={`Personal activo — ${formatFecha(fechaFiltro)}`} badge={personalActivo.length} icon={<Shield size={14} />} />
+          <SectionHeader
+            title={`Personal — ${formatFecha(fechaFiltro)}`}
+            badge={`${personalActivo.filter(p => !p.sinActividad).length} de ${personalActivo.length}`}
+            icon={<Shield size={14} />}
+          />
           {personalActivo.length === 0 ? (
             <p className="text-gray-400 text-xs py-2">Sin actividad en la fecha seleccionada.</p>
           ) : (

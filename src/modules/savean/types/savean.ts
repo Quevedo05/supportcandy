@@ -88,4 +88,5 @@ export interface SaveanContextType {
   desactivarBarrerista: (id: string) => Promise<void>;
   eliminarBarrerista: (id: string) => Promise<void>;
   agregarBarrera: (b: Omit<Barrera, 'id'>) => Promise<void>;
+  recargar: () => void;
 }
