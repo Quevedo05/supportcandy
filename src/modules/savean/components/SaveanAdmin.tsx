@@ -7,18 +7,18 @@ import {
   ChevronDown, ChevronUp, AlertTriangle,
 } from 'lucide-react';
 
-// Extrae fecha local YYYY-MM-DD sin depender de UTC
+const TZ_ARG = 'America/Argentina/Buenos_Aires';
+
+// Siempre devuelve la fecha actual en zona horaria Argentina (YYYY-MM-DD)
 function hoyISO() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return new Date().toLocaleDateString('sv-SE', { timeZone: TZ_ARG });
 }
 
-// Convierte cualquier ISO (timestamp o fecha sola) a fecha local YYYY-MM-DD
+// Convierte cualquier ISO (timestamp o fecha sola) a fecha Argentina YYYY-MM-DD
 function localDateOf(iso: string) {
   if (!iso) return '';
-  if (iso.length === 10) return iso; // ya es YYYY-MM-DD, no hay que convertir
-  const d = new Date(iso);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  if (iso.length === 10) return iso;
+  return new Date(iso).toLocaleDateString('sv-SE', { timeZone: TZ_ARG });
 }
 
 function formatFecha(iso: string) {
