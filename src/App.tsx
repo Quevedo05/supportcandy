@@ -10,6 +10,7 @@ const ActivarCuenta     = lazy(() => import('./components/ActivarCuenta').then(m
 const ComiteDashboard   = lazy(() => import('./components/ComiteDashboard').then(m => ({ default: m.ComiteDashboard })));
 const FormularioPublico = lazy(() => import('./components/FormularioPublico').then(m => ({ default: m.FormularioPublico })));
 const RevisorApp        = lazy(() => import('./components/RevisorApp').then(m => ({ default: m.RevisorApp })));
+const CarpaApp          = lazy(() => import('./modules/carpa/CarpaApp').then(m => ({ default: m.CarpaApp })));
 import { CheckCircle2, XCircle, Clock, AlertCircle, ArrowLeft, User, Truck, Package, Shield } from 'lucide-react';
 import { FeedbackWidget } from './components/FeedbackWidget';
 
@@ -179,6 +180,7 @@ function AppContent() {
 
   if (usuario.rol === 'dev') return <EtapasProvider><DevPanel /></EtapasProvider>;
   if (usuario.modulo === 'revisor') return <RevisorApp />;
+  if (usuario.modulo === 'carpa') return <CarpaApp />;
 
   return (
     <>

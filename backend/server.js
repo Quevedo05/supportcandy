@@ -22,6 +22,7 @@ const externalApiRoutes = require('./routes/external-api');
 const creditosRoutes = require('./routes/creditos');
 const adminRevisoresRoutes = require('./routes/admin-revisores');
 const revisorRoutes = require('./routes/revisor');
+const carpaRoutes = require('./routes/carpa');
 
 const app = express();
 const PORT = parseInt(process.env.PORT || '4000', 10);
@@ -116,6 +117,7 @@ app.use('/api/external', externalApiRoutes);
 app.use('/api/creditos', creditosRoutes);
 app.use('/api/admin/revisores', adminRevisoresRoutes);
 app.use('/api/revisor', revisorRoutes);
+app.use('/api/carpa', carpaRoutes);
 
 // ─── 404 ─────────────────────────────────────────────────────────────────────
 app.use((_req, res) => {
@@ -327,6 +329,75 @@ async function runMigrations() {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
   console.log('✓ Tabla ticket_revisiones lista');
+
+  // ── Módulo Carpa ────────────────────────────────────────────────────────────
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS carpa_eventos (
+      id           INT AUTO_INCREMENT PRIMARY KEY,
+      nombre       VARCHAR(120) NOT NULL,
+      lugar        VARCHAR(120) NULL,
+      fecha_inicio DATE         NOT NULL,
+      fecha_fin    DATE         NULL,
+      activo       TINYINT(1)   NOT NULL DEFAULT 1
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS carpa_productos (
+      id           INT AUTO_INCREMENT PRIMARY KEY,
+      nombre       VARCHAR(150) NOT NULL UNIQUE,
+      categoria    VARCHAR(80)  NULL,
+      unidad       VARCHAR(30)  NOT NULL DEFAULT 'unidad',
+      precio       DECIMAL(12,2) NOT NULL,
+      stock_minimo INT          NOT NULL DEFAULT 0,
+      activo       TINYINT(1)   NOT NULL DEFAULT 1,
+      creado_en    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS carpa_ventas (
+      id               INT AUTO_INCREMENT PRIMARY KEY,
+      clave_cliente    CHAR(36)     NOT NULL UNIQUE,
+      evento_id        INT          NOT NULL,
+      total            DECIMAL(12,2) NOT NULL,
+      medio_pago       ENUM('efectivo','transferencia_qr','debito','credito') NOT NULL,
+      usuario_id       INT          NOT NULL,
+      fecha            DATETIME     NOT NULL,
+      creado_en        DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      anulada          TINYINT(1)   NOT NULL DEFAULT 0,
+      anulada_por      INT          NULL,
+      anulada_en       DATETIME     NULL,
+      motivo_anulacion VARCHAR(255) NULL,
+      FOREIGN KEY (evento_id) REFERENCES carpa_eventos(id),
+      INDEX idx_cv_evento_fecha (evento_id, fecha)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS carpa_movimientos (
+      id              INT AUTO_INCREMENT PRIMARY KEY,
+      evento_id       INT          NOT NULL,
+      producto_id     INT          NOT NULL,
+      venta_id        INT          NULL,
+      tipo            ENUM('carga_inicial','reposicion','venta','merma','ajuste') NOT NULL,
+      cantidad        INT          NOT NULL,
+      precio_unitario DECIMAL(12,2) NULL,
+      observacion     VARCHAR(255) NULL,
+      usuario_id      INT          NOT NULL,
+      fecha           DATETIME     NOT NULL,
+      creado_en       DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      anulado         TINYINT(1)   NOT NULL DEFAULT 0,
+      anulado_por     INT          NULL,
+      anulado_en      DATETIME     NULL,
+      FOREIGN KEY (evento_id)   REFERENCES carpa_eventos(id),
+      FOREIGN KEY (producto_id) REFERENCES carpa_productos(id),
+      FOREIGN KEY (venta_id)    REFERENCES carpa_ventas(id),
+      INDEX idx_cm_evento_prod (evento_id, producto_id, anulado)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  console.log('✓ Tablas carpa listas');
 }
 
 // ─── Startup ──────────────────────────────────────────────────────────────────

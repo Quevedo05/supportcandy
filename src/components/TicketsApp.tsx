@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, lazy, Suspense } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { FormulariosProvider } from '../context/FormulariosContext';
 import { EtapasProvider } from '../context/EtapasContext';
@@ -9,13 +9,25 @@ import { CreditosPanel } from './CreditosPanel';
 import { NavBar } from './NavBar';
 import { Header } from './Header';
 
-type Seccion = 'dashboard' | 'formularios' | 'creditos' | 'admin';
+const CarpaApp = lazy(() => import('../modules/carpa/CarpaApp').then(m => ({ default: m.CarpaApp })));
+
+type Seccion = 'dashboard' | 'formularios' | 'creditos' | 'admin' | 'carpa';
 
 function TicketsAppContent() {
   const { usuario } = useAuth();
   const [seccionActiva, setSeccionActiva] = useState<Seccion>('dashboard');
 
-  // Renderizar contenido según sección
+  const esAdmin = usuario?.rol === 'admin' || usuario?.rol === 'dev';
+
+  // Cuando el admin entra a Carpa, CarpaApp toma la pantalla completa
+  if (seccionActiva === 'carpa' && esAdmin) {
+    return (
+      <Suspense fallback={null}>
+        <CarpaApp onVolver={() => setSeccionActiva('dashboard')} />
+      </Suspense>
+    );
+  }
+
   const renderContenido = () => {
     switch (seccionActiva) {
       case 'formularios':
@@ -23,7 +35,7 @@ function TicketsAppContent() {
       case 'creditos':
         return <CreditosPanel />;
       case 'admin':
-        return (usuario?.rol === 'admin' || usuario?.rol === 'dev') ? <AdminPanel /> : <AgenciaCalidadDashboard />;
+        return esAdmin ? <AdminPanel /> : <AgenciaCalidadDashboard />;
       case 'dashboard':
       default:
         return <AgenciaCalidadDashboard />;

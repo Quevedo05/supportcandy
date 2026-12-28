@@ -55,8 +55,8 @@ export function AdminPanel() {
   const [formData, setFormData] = useState({
     nombre: '',
     email: '',
-    rol: 'contribuidor' as 'admin' | 'contribuidor' | 'inspector' | 'supervisor' | 'visor_rivadavia',
-    modulo: 'tickets' as 'tickets' | 'savean' | 'comite',
+    rol: 'contribuidor' as 'admin' | 'contribuidor' | 'inspector' | 'supervisor' | 'visor_rivadavia' | 'operativo',
+    modulo: 'tickets' as 'tickets' | 'savean' | 'comite' | 'carpa',
     formularioId: '',
   });
   const [erroresForm, setErroresForm] = useState<Record<string, string>>({});
@@ -601,11 +601,12 @@ export function AdminPanel() {
                   <select
                     value={formData.modulo}
                     onChange={(e) => {
-                      const m = e.target.value as 'tickets' | 'savean' | 'comite';
+                      const m = e.target.value as 'tickets' | 'savean' | 'comite' | 'carpa';
+                      const rolPorDefecto = m === 'savean' ? 'inspector' : m === 'carpa' ? 'operativo' : 'contribuidor';
                       setFormData({
                         ...formData,
                         modulo: m,
-                        rol: m === 'savean' ? 'inspector' : 'contribuidor',
+                        rol: rolPorDefecto,
                         formularioId: '',
                       });
                     }}
@@ -614,6 +615,7 @@ export function AdminPanel() {
                     <option value="tickets">Tickets (Portal de Créditos)</option>
                     <option value="savean">Savean (Control Fitosanitario)</option>
                     <option value="comite">Comité de Análisis</option>
+                    <option value="carpa">Carpa (Ventas)</option>
                   </select>
                 </div>
 
@@ -639,22 +641,26 @@ export function AdminPanel() {
                     <label className="block text-sm font-medium text-gray-700 mb-1">Rol</label>
                     <select
                       value={formData.rol}
-                      onChange={(e) => setFormData({ ...formData, rol: e.target.value as 'admin' | 'contribuidor' | 'inspector' | 'supervisor' | 'visor_rivadavia' })}
+                      onChange={(e) => setFormData({ ...formData, rol: e.target.value as 'admin' | 'contribuidor' | 'inspector' | 'supervisor' | 'visor_rivadavia' | 'operativo' })}
                       className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
                     >
-                      {formData.modulo === 'tickets' ? (
+                      {formData.modulo === 'tickets' && (
                         <>
                           <option value="contribuidor">Operativo</option>
                           <option value="supervisor">Supervisor (reportes)</option>
                           <option value="admin">Administrador</option>
                           <option value="visor_rivadavia">Visor Rivadavia (solo lectura)</option>
                         </>
-                      ) : (
+                      )}
+                      {formData.modulo === 'savean' && (
                         <>
                           <option value="inspector">Inspector Fitosanitario</option>
                           <option value="admin">Director / Agencia</option>
                           <option value="sanidad">Sanidad (panel de ingresos)</option>
                         </>
+                      )}
+                      {formData.modulo === 'carpa' && (
+                        <option value="operativo">Operativo</option>
                       )}
                     </select>
                   </div>

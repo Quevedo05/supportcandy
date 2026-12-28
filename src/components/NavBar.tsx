@@ -1,7 +1,7 @@
 import { useAuth } from '../context/AuthContext';
-import { LogOut, Settings, Building2, User, FileText, LayoutDashboard, Megaphone } from 'lucide-react';
+import { LogOut, Settings, Building2, User, FileText, LayoutDashboard, Megaphone, Tent } from 'lucide-react';
 
-type Seccion = 'dashboard' | 'formularios' | 'creditos' | 'admin';
+type Seccion = 'dashboard' | 'formularios' | 'creditos' | 'admin' | 'carpa';
 
 interface NavBarProps {
   seccionActiva: Seccion;
@@ -69,6 +69,16 @@ export function NavBar({ seccionActiva, onSeccionChange }: NavBarProps) {
             >
               <Settings size={18} />
               <span>Administración</span>
+            </button>
+          )}
+
+          {usuario.rol === 'admin' && (
+            <button
+              onClick={() => onSeccionChange('carpa')}
+              className={getButtonClass('carpa')}
+            >
+              <Tent size={18} />
+              <span>Carpa</span>
             </button>
           )}
         </div>
