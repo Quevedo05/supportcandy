@@ -33,6 +33,8 @@ CREATE TABLE IF NOT EXISTS usuarios (
   modulo                 VARCHAR(50)   NOT NULL DEFAULT 'tickets',
   activo                 TINYINT(1)    NOT NULL DEFAULT 1,
   puede_editar_datos     TINYINT(1)    NOT NULL DEFAULT 0,
+  puede_solicitar        TINYINT(1)    NOT NULL DEFAULT 0,
+  formularioId           VARCHAR(36)   NULL,
   estados_asignados      JSON          NULL,
   invitation_token       VARCHAR(64)   NULL,
   invitation_expires_at  DATETIME      NULL,

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Tent, ArrowLeft, ShoppingCart, Package, BarChart2 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { InventarioPage } from './InventarioPage';
 
 type Seccion = 'vender' | 'inventario' | 'resumen';
 
@@ -69,17 +70,21 @@ export function CarpaApp({ onVolver }: CarpaAppProps) {
         </div>
       </nav>
 
-      {/* Contenido — Fases 3-5 */}
-      <main className="flex-1 p-6 flex items-center justify-center">
-        <div className="text-center text-gray-400">
-          <Tent size={48} className="mx-auto mb-4 opacity-30" />
-          <p className="text-lg font-medium">
-            {seccion === 'vender' && 'Pantalla de ventas — Fase 4'}
-            {seccion === 'inventario' && 'Inventario — Fase 3'}
-            {seccion === 'resumen' && 'Resumen — Fase 5'}
-          </p>
-          <p className="text-sm mt-1">Esta sección se implementa en la siguiente fase.</p>
-        </div>
+      {/* Contenido */}
+      <main className="flex-1 p-6 overflow-auto">
+        {seccion === 'inventario' && <InventarioPage />}
+        {seccion === 'vender' && (
+          <div className="flex flex-col items-center justify-center h-full text-gray-400">
+            <Tent size={48} className="mb-4 opacity-30" />
+            <p className="text-lg font-medium">Pantalla de ventas — Fase 4</p>
+          </div>
+        )}
+        {seccion === 'resumen' && (
+          <div className="flex flex-col items-center justify-center h-full text-gray-400">
+            <BarChart2 size={48} className="mb-4 opacity-30" />
+            <p className="text-lg font-medium">Resumen — Fase 5</p>
+          </div>
+        )}
       </main>
     </div>
   );

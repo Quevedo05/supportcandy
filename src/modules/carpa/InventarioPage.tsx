@@ -1,0 +1,839 @@
+import { useState, useEffect, useCallback } from 'react';
+import { Plus, Upload, Package, RotateCcw, AlertTriangle, Trash2, ChevronDown, X, Loader2, Search } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
+import type { CarpaEvento, CarpaProducto, CarpaMovimiento, TipoMovimiento } from './carpa.types';
+import { TIPO_LABEL } from './carpa.types';
+
+const API = (import.meta.env as Record<string, string>).VITE_API_URL;
+
+function authHeaders() {
+  const t = localStorage.getItem('sc_token');
+  return { 'Content-Type': 'application/json', Authorization: `Bearer ${t}` };
+}
+
+function fmtPrecio(n: number) {
+  return Number(n).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+// Acepta: "8500", "8.500", "8.500,50", "8500.50"
+function parsarPrecioFrontend(raw: string): number | null {
+  const str = raw.trim();
+  let norm: string;
+  if (/,\d{1,2}$/.test(str)) {
+    norm = str.replace(/\./g, '').replace(',', '.');
+  } else {
+    const parts = str.split('.');
+    if (parts.length === 2 && parts[1].length === 3) {
+      norm = str.replace(/\./g, '');
+    } else {
+      norm = str.replace(/,/g, '');
+    }
+  }
+  const n = parseFloat(norm);
+  return isNaN(n) || n < 0 ? null : Math.round(n * 100) / 100;
+}
+
+// ── Componentes auxiliares ────────────────────────────────────────────────────
+
+function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+      <div className="bg-white rounded-xl shadow-xl w-full max-w-lg max-h-[90vh] flex flex-col">
+        <div className="flex items-center justify-between px-6 py-4 border-b">
+          <h2 className="text-lg font-semibold text-gray-900">{title}</h2>
+          <button onClick={onClose} className="text-gray-400 hover:text-gray-600"><X size={20} /></button>
+        </div>
+        <div className="overflow-y-auto flex-1 px-6 py-4">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+function LabelInput({ label, error, children }: { label: string; error?: string; children: React.ReactNode }) {
+  return (
+    <div className="mb-4">
+      <label className="block text-sm font-medium text-gray-700 mb-1">{label}</label>
+      {children}
+      {error && <p className="text-xs text-red-600 mt-1">{error}</p>}
+    </div>
+  );
+}
+
+function inputCls(err?: string) {
+  return `w-full px-3 py-2 border rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 ${err ? 'border-red-400' : 'border-gray-300'}`;
+}
+
+function BtnPrimary({ children, loading, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & { loading?: boolean }) {
+  return (
+    <button
+      {...props}
+      disabled={props.disabled || loading}
+      className="flex items-center justify-center gap-2 px-4 py-2 bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-sm font-medium rounded-lg transition"
+    >
+      {loading && <Loader2 size={14} className="animate-spin" />}
+      {children}
+    </button>
+  );
+}
+
+// ── Crear Evento ──────────────────────────────────────────────────────────────
+function CrearEventoForm({ onCreado }: { onCreado: (ev: CarpaEvento) => void }) {
+  const [form, setForm] = useState({ nombre: '', lugar: '', fecha_inicio: '', fecha_fin: '' });
+  const [err, setErr] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const errs: Record<string, string> = {};
+    if (!form.nombre.trim()) errs.nombre = 'Requerido';
+    if (!form.fecha_inicio) errs.fecha_inicio = 'Requerida';
+    setErr(errs);
+    if (Object.keys(errs).length) return;
+    setSaving(true);
+    try {
+      const r = await fetch(`${API}/carpa/eventos`, {
+        method: 'POST', headers: authHeaders(),
+        body: JSON.stringify(form),
+      });
+      const d = await r.json();
+      if (!r.ok) { setErr({ nombre: d.error }); return; }
+      onCreado(d.evento);
+    } finally { setSaving(false); }
+  };
+
+  return (
+    <div className="max-w-md mx-auto mt-16 bg-white rounded-xl shadow p-8">
+      <div className="flex items-center gap-3 mb-6">
+        <Package size={28} className="text-emerald-700" />
+        <div>
+          <h2 className="text-lg font-bold text-gray-900">Crear evento</h2>
+          <p className="text-sm text-gray-500">No hay ningún evento activo.</p>
+        </div>
+      </div>
+      <form onSubmit={submit}>
+        <LabelInput label="Nombre *" error={err.nombre}>
+          <input className={inputCls(err.nombre)} value={form.nombre} onChange={e => setForm({ ...form, nombre: e.target.value })} placeholder="Costa 2027" />
+        </LabelInput>
+        <LabelInput label="Lugar">
+          <input className={inputCls()} value={form.lugar} onChange={e => setForm({ ...form, lugar: e.target.value })} placeholder="Mar del Plata" />
+        </LabelInput>
+        <div className="grid grid-cols-2 gap-4">
+          <LabelInput label="Fecha inicio *" error={err.fecha_inicio}>
+            <input type="date" className={inputCls(err.fecha_inicio)} value={form.fecha_inicio} onChange={e => setForm({ ...form, fecha_inicio: e.target.value })} />
+          </LabelInput>
+          <LabelInput label="Fecha fin">
+            <input type="date" className={inputCls()} value={form.fecha_fin} onChange={e => setForm({ ...form, fecha_fin: e.target.value })} />
+          </LabelInput>
+        </div>
+        <BtnPrimary type="submit" loading={saving} className="w-full mt-2">Crear evento</BtnPrimary>
+      </form>
+    </div>
+  );
+}
+
+// ── Modal Nuevo Producto ──────────────────────────────────────────────────────
+function ModalNuevoProducto({ onGuardado, onClose }: { onGuardado: () => void; onClose: () => void }) {
+  const [form, setForm] = useState({ nombre: '', categoria: '', unidad: 'unidad', precio: '', stock_minimo: '0' });
+  const [err, setErr] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const errs: Record<string, string> = {};
+    if (!form.nombre.trim()) errs.nombre = 'Requerido';
+    if (parsarPrecioFrontend(form.precio) === null) errs.precio = 'Precio inválido';
+    setErr(errs);
+    if (Object.keys(errs).length) return;
+    setSaving(true);
+    try {
+      const r = await fetch(`${API}/carpa/productos`, {
+        method: 'POST', headers: authHeaders(),
+        body: JSON.stringify(form),
+      });
+      const d = await r.json();
+      if (!r.ok) { setErr({ nombre: d.error }); return; }
+      onGuardado();
+    } finally { setSaving(false); }
+  };
+
+  return (
+    <Modal title="Nuevo producto" onClose={onClose}>
+      <form onSubmit={submit}>
+        <LabelInput label="Nombre *" error={err.nombre}>
+          <input className={inputCls(err.nombre)} value={form.nombre} onChange={e => setForm({ ...form, nombre: e.target.value })} autoFocus />
+        </LabelInput>
+        <LabelInput label="Categoría">
+          <input className={inputCls()} value={form.categoria} onChange={e => setForm({ ...form, categoria: e.target.value })} />
+        </LabelInput>
+        <div className="grid grid-cols-2 gap-4">
+          <LabelInput label="Unidad">
+            <input className={inputCls()} value={form.unidad} onChange={e => setForm({ ...form, unidad: e.target.value })} />
+          </LabelInput>
+          <LabelInput label="Stock mínimo">
+            <input type="number" min="0" className={inputCls()} value={form.stock_minimo} onChange={e => setForm({ ...form, stock_minimo: e.target.value })} />
+          </LabelInput>
+        </div>
+        <LabelInput label="Precio *" error={err.precio}>
+          <input className={inputCls(err.precio)} value={form.precio} onChange={e => setForm({ ...form, precio: e.target.value })} placeholder="8500 / 8.500 / 8.500,50" />
+        </LabelInput>
+        <div className="flex gap-2 justify-end pt-2">
+          <button type="button" onClick={onClose} className="px-4 py-2 text-sm border border-gray-300 rounded-lg hover:bg-gray-50">Cancelar</button>
+          <BtnPrimary type="submit" loading={saving}>Guardar</BtnPrimary>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+// ── Modal Importar Excel ──────────────────────────────────────────────────────
+interface FilaImport { nombre: string; categoria: string; unidad: string; precio: string; stock_minimo: string }
+interface FilaValidada extends FilaImport { precioNum: number | null; errores: string[] }
+
+function ModalImportarExcel({ onGuardado, onClose }: { onGuardado: () => void; onClose: () => void }) {
+  const [texto, setTexto] = useState('');
+  const [preview, setPreview] = useState<FilaValidada[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [apiErr, setApiErr] = useState('');
+
+  const parsear = () => {
+    setApiErr('');
+    const lineas = texto.trim().split('\n').filter(l => l.trim());
+    const filas: FilaValidada[] = lineas.map((l, _i) => {
+      const cols = l.split('\t').map(c => c.trim());
+      const [nombre = '', categoria = '', unidad = '', precio = '', stock_minimo = ''] = cols;
+      const errs: string[] = [];
+      if (!nombre) errs.push('nombre vacío');
+      const precioNum = parsarPrecioFrontend(precio);
+      if (precioNum === null) errs.push(`precio inválido: "${precio}"`);
+      return { nombre, categoria, unidad: unidad || 'unidad', precio, stock_minimo: stock_minimo || '0', precioNum, errores: errs };
+    });
+    setPreview(filas);
+  };
+
+  const guardar = async () => {
+    if (preview.some(f => f.errores.length)) return;
+    setSaving(true);
+    try {
+      const r = await fetch(`${API}/carpa/productos/importar`, {
+        method: 'POST', headers: authHeaders(),
+        body: JSON.stringify({ productos: preview.map(f => ({ nombre: f.nombre, categoria: f.categoria, unidad: f.unidad, precio: f.precio, stock_minimo: f.stock_minimo })) }),
+      });
+      const d = await r.json();
+      if (!r.ok) { setApiErr(d.error); return; }
+      onGuardado();
+    } finally { setSaving(false); }
+  };
+
+  const hayErrores = preview.some(f => f.errores.length > 0);
+
+  return (
+    <Modal title="Importar desde Excel" onClose={onClose}>
+      <p className="text-sm text-gray-500 mb-3">
+        Pegá filas de Excel con columnas en este orden: <strong>nombre, categoría, unidad, precio, stock mínimo</strong>.
+      </p>
+      <textarea
+        className="w-full border border-gray-300 rounded-lg p-3 text-sm font-mono h-40 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+        placeholder={"Aceite de oliva 500 ml\tAlimentos\tunidad\t8500\t0\nMiel 500 g\tDulces\tunidad\t4.500\t5"}
+        value={texto}
+        onChange={e => { setTexto(e.target.value); setPreview([]); }}
+      />
+      <div className="flex gap-2 my-3">
+        <button onClick={parsear} disabled={!texto.trim()} className="px-4 py-2 text-sm border border-emerald-600 text-emerald-700 rounded-lg hover:bg-emerald-50 disabled:opacity-50">
+          Verificar
+        </button>
+      </div>
+
+      {preview.length > 0 && (
+        <div className="border rounded-lg overflow-hidden mb-3">
+          <table className="w-full text-xs">
+            <thead className="bg-gray-50">
+              <tr>
+                {['#', 'Nombre', 'Precio', 'Error'].map(h => (
+                  <th key={h} className="px-2 py-2 text-left font-medium text-gray-600">{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {preview.map((f, i) => (
+                <tr key={i} className={f.errores.length ? 'bg-red-50' : 'bg-white'}>
+                  <td className="px-2 py-1.5 text-gray-400">{i + 1}</td>
+                  <td className="px-2 py-1.5">{f.nombre || <span className="text-gray-400 italic">vacío</span>}</td>
+                  <td className="px-2 py-1.5">{f.precioNum !== null ? `$${fmtPrecio(f.precioNum)}` : <span className="text-red-500">{f.precio}</span>}</td>
+                  <td className="px-2 py-1.5 text-red-600">{f.errores.join(', ')}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {apiErr && <p className="text-sm text-red-600 mb-2">{apiErr}</p>}
+
+      {preview.length > 0 && (
+        <div className="flex gap-2 justify-end">
+          <button onClick={onClose} className="px-4 py-2 text-sm border border-gray-300 rounded-lg hover:bg-gray-50">Cancelar</button>
+          <BtnPrimary onClick={guardar} loading={saving} disabled={hayErrores}>
+            {hayErrores ? 'Corregir errores primero' : `Importar ${preview.length} productos`}
+          </BtnPrimary>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+// ── Modal Carga inicial / Reposición ──────────────────────────────────────────
+function ModalLote({
+  tipo, productos, onGuardado, onClose,
+}: {
+  tipo: 'carga_inicial' | 'reposicion';
+  productos: CarpaProducto[];
+  onGuardado: () => void;
+  onClose: () => void;
+}) {
+  const titulo = tipo === 'carga_inicial' ? 'Carga inicial' : 'Reposición';
+  const [cantidades, setCantidades] = useState<Record<number, string>>({});
+  const [obs, setObs] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState('');
+
+  const activos = productos.filter(p => p.activo);
+
+  const guardar = async () => {
+    setErr('');
+    const items = activos
+      .filter(p => cantidades[p.id] && parseInt(cantidades[p.id]) > 0)
+      .map(p => ({ producto_id: p.id, cantidad: cantidades[p.id] }));
+    if (!items.length) { setErr('Ingresá al menos una cantidad.'); return; }
+    setSaving(true);
+    try {
+      const r = await fetch(`${API}/carpa/movimientos/lote`, {
+        method: 'POST', headers: authHeaders(),
+        body: JSON.stringify({ tipo, items, observacion: obs }),
+      });
+      const d = await r.json();
+      if (!r.ok) { setErr(d.error); return; }
+      onGuardado();
+    } finally { setSaving(false); }
+  };
+
+  return (
+    <Modal title={titulo} onClose={onClose}>
+      {tipo === 'reposicion' && (
+        <div className="mb-3">
+          <label className="block text-sm font-medium text-gray-700 mb-1">Observación (opcional)</label>
+          <input className={inputCls()} value={obs} onChange={e => setObs(e.target.value)} placeholder="Ej: compra del 10/01" />
+        </div>
+      )}
+      <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
+        {activos.map(p => {
+          const val = cantidades[p.id] ?? '';
+          const nueva = tipo === 'reposicion' && val ? p.stock_actual + parseInt(val) : null;
+          return (
+            <div key={p.id} className="flex items-center gap-3 py-1 border-b border-gray-100">
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-medium text-gray-800 truncate">{p.nombre}</p>
+                {tipo === 'reposicion' && (
+                  <p className="text-xs text-gray-400">
+                    Stock: {p.stock_actual}{nueva !== null && val ? ` → ${nueva}` : ''}
+                  </p>
+                )}
+              </div>
+              <input
+                type="number" min="1"
+                className="w-24 px-2 py-1.5 border border-gray-300 rounded text-sm text-right focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                placeholder="cant."
+                value={val}
+                onChange={e => setCantidades({ ...cantidades, [p.id]: e.target.value })}
+              />
+            </div>
+          );
+        })}
+      </div>
+      {err && <p className="text-sm text-red-600 mt-3">{err}</p>}
+      <div className="flex gap-2 justify-end mt-4">
+        <button onClick={onClose} className="px-4 py-2 text-sm border border-gray-300 rounded-lg hover:bg-gray-50">Cancelar</button>
+        <BtnPrimary onClick={guardar} loading={saving}>Guardar</BtnPrimary>
+      </div>
+    </Modal>
+  );
+}
+
+// ── Modal Merma / Ajuste ──────────────────────────────────────────────────────
+function ModalMermaAjuste({
+  producto, onGuardado, onClose,
+}: {
+  producto: CarpaProducto;
+  onGuardado: () => void;
+  onClose: () => void;
+}) {
+  const [form, setForm] = useState({ tipo: 'merma' as 'merma' | 'ajuste', cantidad: '', signo: '+', observacion: '' });
+  const [err, setErr] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const errs: Record<string, string> = {};
+    if (!form.cantidad || parseInt(form.cantidad) <= 0) errs.cantidad = 'Ingresá una cantidad positiva';
+    if (!form.observacion.trim()) errs.observacion = 'La observación es obligatoria';
+    setErr(errs);
+    if (Object.keys(errs).length) return;
+    setSaving(true);
+    try {
+      const r = await fetch(`${API}/carpa/movimientos`, {
+        method: 'POST', headers: authHeaders(),
+        body: JSON.stringify({
+          producto_id: producto.id,
+          tipo: form.tipo,
+          cantidad: form.cantidad,
+          signo: form.signo,
+          observacion: form.observacion,
+        }),
+      });
+      const d = await r.json();
+      if (!r.ok) { setErr({ observacion: d.error }); return; }
+      onGuardado();
+    } finally { setSaving(false); }
+  };
+
+  return (
+    <Modal title={`Merma / Ajuste — ${producto.nombre}`} onClose={onClose}>
+      <p className="text-sm text-gray-500 mb-4">Stock actual: <strong>{producto.stock_actual}</strong></p>
+      <form onSubmit={submit}>
+        <LabelInput label="Tipo">
+          <select className={inputCls()} value={form.tipo} onChange={e => setForm({ ...form, tipo: e.target.value as 'merma' | 'ajuste' })}>
+            <option value="merma">Merma (resta)</option>
+            <option value="ajuste">Ajuste (sumar o restar)</option>
+          </select>
+        </LabelInput>
+        <div className={`grid gap-4 ${form.tipo === 'ajuste' ? 'grid-cols-2' : ''}`}>
+          {form.tipo === 'ajuste' && (
+            <LabelInput label="Signo">
+              <select className={inputCls()} value={form.signo} onChange={e => setForm({ ...form, signo: e.target.value })}>
+                <option value="+">+ Suma</option>
+                <option value="-">− Resta</option>
+              </select>
+            </LabelInput>
+          )}
+          <LabelInput label="Cantidad *" error={err.cantidad}>
+            <input type="number" min="1" className={inputCls(err.cantidad)} value={form.cantidad} onChange={e => setForm({ ...form, cantidad: e.target.value })} autoFocus />
+          </LabelInput>
+        </div>
+        <LabelInput label="Observación *" error={err.observacion}>
+          <input className={inputCls(err.observacion)} value={form.observacion} onChange={e => setForm({ ...form, observacion: e.target.value })} placeholder="Motivo del ajuste" />
+        </LabelInput>
+        <div className="flex gap-2 justify-end pt-2">
+          <button type="button" onClick={onClose} className="px-4 py-2 text-sm border border-gray-300 rounded-lg hover:bg-gray-50">Cancelar</button>
+          <BtnPrimary type="submit" loading={saving}>Registrar</BtnPrimary>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+// ── Modal Anular movimiento ───────────────────────────────────────────────────
+function ModalAnular({ movId, onAnulado, onClose }: { movId: number; onAnulado: () => void; onClose: () => void }) {
+  const [motivo, setMotivo] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState('');
+
+  const anular = async () => {
+    if (!motivo.trim()) { setErr('El motivo es obligatorio.'); return; }
+    setSaving(true);
+    try {
+      const r = await fetch(`${API}/carpa/movimientos/${movId}/anular`, {
+        method: 'POST', headers: authHeaders(),
+        body: JSON.stringify({ motivo }),
+      });
+      const d = await r.json();
+      if (!r.ok) { setErr(d.error); return; }
+      onAnulado();
+    } finally { setSaving(false); }
+  };
+
+  return (
+    <Modal title="Anular movimiento" onClose={onClose}>
+      <p className="text-sm text-gray-600 mb-4">Esta acción no se puede deshacer. El stock se revertirá.</p>
+      <LabelInput label="Motivo *" error={err}>
+        <input className={inputCls(err)} value={motivo} onChange={e => { setMotivo(e.target.value); setErr(''); }} autoFocus />
+      </LabelInput>
+      <div className="flex gap-2 justify-end">
+        <button onClick={onClose} className="px-4 py-2 text-sm border border-gray-300 rounded-lg hover:bg-gray-50">Cancelar</button>
+        <button onClick={anular} disabled={saving} className="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-sm font-medium rounded-lg">
+          {saving && <Loader2 size={14} className="animate-spin" />} Anular
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+// ── Historial ─────────────────────────────────────────────────────────────────
+function Historial({ productos }: { productos: CarpaProducto[] }) {
+  const [movs, setMovs] = useState<CarpaMovimiento[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [filtros, setFiltros] = useState({ producto_id: '', tipo: '', fecha_desde: '', fecha_hasta: '', page: 1 });
+  const [anularId, setAnularId] = useState<number | null>(null);
+
+  const cargar = useCallback(async () => {
+    setLoading(true);
+    try {
+      const q = new URLSearchParams();
+      if (filtros.producto_id) q.set('producto_id', filtros.producto_id);
+      if (filtros.tipo) q.set('tipo', filtros.tipo);
+      if (filtros.fecha_desde) q.set('fecha_desde', filtros.fecha_desde);
+      if (filtros.fecha_hasta) q.set('fecha_hasta', filtros.fecha_hasta);
+      q.set('page', String(filtros.page));
+      const r = await fetch(`${API}/carpa/movimientos?${q}`, { headers: authHeaders() });
+      const d = await r.json();
+      setMovs(d.movimientos ?? []);
+      setTotal(d.total ?? 0);
+    } finally { setLoading(false); }
+  }, [filtros]);
+
+  useEffect(() => { cargar(); }, [cargar]);
+
+  const setF = (k: string, v: string) => setFiltros(f => ({ ...f, [k]: v, page: 1 }));
+
+  const TIPO_COLOR: Partial<Record<TipoMovimiento, string>> = {
+    carga_inicial: 'bg-blue-100 text-blue-700',
+    reposicion: 'bg-indigo-100 text-indigo-700',
+    venta: 'bg-emerald-100 text-emerald-700',
+    merma: 'bg-orange-100 text-orange-700',
+    ajuste: 'bg-purple-100 text-purple-700',
+  };
+
+  return (
+    <div>
+      {/* Filtros */}
+      <div className="flex flex-wrap gap-3 mb-4">
+        <select className="px-3 py-2 border border-gray-300 rounded-lg text-sm" value={filtros.producto_id} onChange={e => setF('producto_id', e.target.value)}>
+          <option value="">Todos los productos</option>
+          {productos.map(p => <option key={p.id} value={p.id}>{p.nombre}</option>)}
+        </select>
+        <select className="px-3 py-2 border border-gray-300 rounded-lg text-sm" value={filtros.tipo} onChange={e => setF('tipo', e.target.value)}>
+          <option value="">Todos los tipos</option>
+          {(Object.entries(TIPO_LABEL) as [TipoMovimiento, string][]).map(([k, v]) => (
+            <option key={k} value={k}>{v}</option>
+          ))}
+        </select>
+        <input type="date" className="px-3 py-2 border border-gray-300 rounded-lg text-sm" value={filtros.fecha_desde} onChange={e => setF('fecha_desde', e.target.value)} />
+        <span className="self-center text-gray-400 text-sm">hasta</span>
+        <input type="date" className="px-3 py-2 border border-gray-300 rounded-lg text-sm" value={filtros.fecha_hasta} onChange={e => setF('fecha_hasta', e.target.value)} />
+      </div>
+
+      {loading ? (
+        <div className="flex justify-center py-12"><Loader2 className="animate-spin text-emerald-600" size={28} /></div>
+      ) : (
+        <>
+          <div className="overflow-x-auto rounded-lg border border-gray-200">
+            <table className="w-full text-sm">
+              <thead className="bg-gray-50 text-xs text-gray-500 uppercase">
+                <tr>
+                  {['Fecha', 'Producto', 'Tipo', 'Cantidad', 'Observación', ''].map(h => (
+                    <th key={h} className="px-4 py-3 text-left font-medium">{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {movs.length === 0 ? (
+                  <tr><td colSpan={6} className="px-4 py-8 text-center text-gray-400">Sin movimientos</td></tr>
+                ) : movs.map(m => (
+                  <tr key={m.id} className={m.anulado ? 'opacity-50' : ''}>
+                    <td className="px-4 py-3 text-gray-500 whitespace-nowrap">
+                      <span className={m.anulado ? 'line-through' : ''}>
+                        {new Date(m.fecha).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' })}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3 font-medium text-gray-800">
+                      <span className={m.anulado ? 'line-through' : ''}>{m.producto_nombre}</span>
+                    </td>
+                    <td className="px-4 py-3">
+                      <span className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${TIPO_COLOR[m.tipo] ?? 'bg-gray-100 text-gray-600'}`}>
+                        {TIPO_LABEL[m.tipo]}
+                      </span>
+                    </td>
+                    <td className={`px-4 py-3 font-mono font-medium ${m.cantidad > 0 ? 'text-emerald-700' : 'text-red-600'} ${m.anulado ? 'line-through' : ''}`}>
+                      {m.cantidad > 0 ? `+${m.cantidad}` : m.cantidad}
+                    </td>
+                    <td className="px-4 py-3 text-gray-500 max-w-xs truncate">{m.observacion ?? '—'}</td>
+                    <td className="px-4 py-3">
+                      {!m.anulado && !m.venta_id && (
+                        <button onClick={() => setAnularId(m.id)} className="text-xs text-red-500 hover:text-red-700 hover:underline">
+                          Anular
+                        </button>
+                      )}
+                      {m.anulado && <span className="text-xs text-gray-400 italic">Anulado</span>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {/* Paginación */}
+          {total > 50 && (
+            <div className="flex justify-between items-center mt-3 text-sm text-gray-500">
+              <span>{total} movimientos</span>
+              <div className="flex gap-2">
+                <button disabled={filtros.page === 1} onClick={() => setFiltros(f => ({ ...f, page: f.page - 1 }))} className="px-3 py-1 border rounded disabled:opacity-40">‹ Anterior</button>
+                <span className="px-3 py-1">Página {filtros.page}</span>
+                <button disabled={filtros.page * 50 >= total} onClick={() => setFiltros(f => ({ ...f, page: f.page + 1 }))} className="px-3 py-1 border rounded disabled:opacity-40">Siguiente ›</button>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+
+      {anularId !== null && (
+        <ModalAnular movId={anularId} onAnulado={() => { setAnularId(null); cargar(); }} onClose={() => setAnularId(null)} />
+      )}
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// InventarioPage — componente principal
+// ═══════════════════════════════════════════════════════════════════════════════
+type Modal =
+  | null
+  | 'nuevo_producto'
+  | 'importar_excel'
+  | 'carga_inicial'
+  | 'reposicion'
+  | { tipo: 'merma_ajuste'; producto: CarpaProducto }
+  | 'cerrar_evento';
+
+export function InventarioPage() {
+  const { usuario } = useAuth();
+  const esAdmin = usuario?.rol === 'admin' || usuario?.rol === 'dev';
+
+  const [loading, setLoading] = useState(true);
+  const [eventoActivo, setEventoActivo] = useState<CarpaEvento | null>(null);
+  const [productos, setProductos] = useState<CarpaProducto[]>([]);
+  const [modal, setModal] = useState<Modal>(null);
+  const [tab, setTab] = useState<'productos' | 'historial'>('productos');
+  const [busqueda, setBusqueda] = useState('');
+
+  const cargar = useCallback(async () => {
+    setLoading(true);
+    try {
+      const r = await fetch(`${API}/carpa/productos`, { headers: authHeaders() });
+      const d = await r.json();
+      setProductos(d.productos ?? []);
+
+      if (d.evento_id) {
+        const re = await fetch(`${API}/carpa/eventos`, { headers: authHeaders() });
+        const de = await re.json();
+        const ev = (de.eventos as CarpaEvento[])?.find(e => e.activo === 1) ?? null;
+        setEventoActivo(ev);
+      } else {
+        setEventoActivo(null);
+      }
+    } finally { setLoading(false); }
+  }, []);
+
+  useEffect(() => { cargar(); }, [cargar]);
+
+  const cerrarEvento = async () => {
+    if (!eventoActivo) return;
+    const r = await fetch(`${API}/carpa/eventos/${eventoActivo.id}`, {
+      method: 'PATCH', headers: authHeaders(),
+      body: JSON.stringify({ activo: false }),
+    });
+    if (r.ok) { setModal(null); cargar(); }
+  };
+
+  const afterModal = () => { setModal(null); cargar(); };
+
+  if (loading) {
+    return <div className="flex justify-center py-24"><Loader2 className="animate-spin text-emerald-600" size={32} /></div>;
+  }
+
+  // Sin evento activo
+  if (!eventoActivo) {
+    if (esAdmin) return <CrearEventoForm onCreado={() => cargar()} />;
+    return (
+      <div className="flex flex-col items-center justify-center py-24 text-gray-400">
+        <Package size={48} className="mb-4 opacity-30" />
+        <p className="text-lg font-medium">No hay evento activo</p>
+        <p className="text-sm mt-1">Esperá a que el administrador cree un evento para empezar a cargar.</p>
+      </div>
+    );
+  }
+
+  const productosFiltrados = productos.filter(p =>
+    busqueda.trim() === '' || p.nombre.toLowerCase().includes(busqueda.toLowerCase()) || (p.categoria ?? '').toLowerCase().includes(busqueda.toLowerCase())
+  );
+
+  return (
+    <div>
+      {/* Banner evento */}
+      <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-5 py-3 mb-5 flex items-center justify-between">
+        <div>
+          <span className="text-sm font-semibold text-emerald-800">Evento activo:</span>
+          <span className="text-sm text-emerald-700 ml-2">{eventoActivo.nombre}</span>
+          {eventoActivo.lugar && <span className="text-sm text-emerald-600 ml-2">· {eventoActivo.lugar}</span>}
+        </div>
+        {esAdmin && (
+          <button onClick={() => setModal('cerrar_evento')} className="text-xs text-red-600 hover:text-red-800 hover:underline font-medium">
+            Cerrar evento
+          </button>
+        )}
+      </div>
+
+      {/* Tabs */}
+      <div className="flex gap-1 mb-5 border-b border-gray-200">
+        {(['productos', 'historial'] as const).map(t => (
+          <button key={t} onClick={() => setTab(t)} className={`px-4 py-2 text-sm font-medium capitalize transition ${tab === t ? 'border-b-2 border-emerald-700 text-emerald-800' : 'text-gray-500 hover:text-gray-700'}`}>
+            {t}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'productos' && (
+        <>
+          {/* Toolbar */}
+          <div className="flex flex-wrap gap-2 mb-4">
+            <div className="relative">
+              <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+              <input
+                className="pl-9 pr-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 w-56"
+                placeholder="Buscar producto..."
+                value={busqueda}
+                onChange={e => setBusqueda(e.target.value)}
+              />
+            </div>
+            <div className="flex gap-2 ml-auto flex-wrap">
+              <button onClick={() => setModal('nuevo_producto')} className="flex items-center gap-1.5 px-3 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-medium rounded-lg">
+                <Plus size={15} /> Nuevo producto
+              </button>
+              <button onClick={() => setModal('importar_excel')} className="flex items-center gap-1.5 px-3 py-2 border border-gray-300 hover:bg-gray-50 text-sm rounded-lg">
+                <Upload size={15} /> Pegar desde Excel
+              </button>
+              <button onClick={() => setModal('carga_inicial')} className="flex items-center gap-1.5 px-3 py-2 border border-gray-300 hover:bg-gray-50 text-sm rounded-lg">
+                <Package size={15} /> Carga inicial
+              </button>
+              <button onClick={() => setModal('reposicion')} className="flex items-center gap-1.5 px-3 py-2 border border-gray-300 hover:bg-gray-50 text-sm rounded-lg">
+                <RotateCcw size={15} /> Reposición
+              </button>
+            </div>
+          </div>
+
+          {/* Tabla */}
+          <div className="overflow-x-auto rounded-xl border border-gray-200 shadow-sm">
+            <table className="w-full text-sm">
+              <thead className="bg-gray-50 text-xs text-gray-500 uppercase">
+                <tr>
+                  {['Producto', 'Unidad', 'Llevado', 'Repuesto', 'Vendido', 'Merma', 'Ajustes', 'Stock', 'Precio', ''].map(h => (
+                    <th key={h} className="px-4 py-3 text-right first:text-left last:text-center font-medium">{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {productosFiltrados.length === 0 && (
+                  <tr><td colSpan={10} className="px-4 py-10 text-center text-gray-400">Sin productos</td></tr>
+                )}
+                {productosFiltrados.map(p => {
+                  const stockBajo = p.stock_actual <= p.stock_minimo && p.stock_minimo > 0;
+                  const sinStock = p.stock_actual <= 0;
+                  return (
+                    <tr key={p.id} className={`${!p.activo ? 'opacity-40' : ''} hover:bg-gray-50`}>
+                      <td className="px-4 py-3">
+                        <p className="font-medium text-gray-800">{p.nombre}</p>
+                        {p.categoria && <p className="text-xs text-gray-400">{p.categoria}</p>}
+                      </td>
+                      <td className="px-4 py-3 text-right text-gray-500">{p.unidad}</td>
+                      <td className="px-4 py-3 text-right text-gray-600">{p.llevado}</td>
+                      <td className="px-4 py-3 text-right text-gray-600">{p.repuesto}</td>
+                      <td className="px-4 py-3 text-right text-gray-600">{p.vendido}</td>
+                      <td className="px-4 py-3 text-right text-orange-600">{p.merma > 0 ? p.merma : '—'}</td>
+                      <td className="px-4 py-3 text-right text-purple-600">
+                        {p.ajustes !== 0 ? (p.ajustes > 0 ? `+${p.ajustes}` : p.ajustes) : '—'}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <span className={`font-bold ${sinStock ? 'text-red-600' : stockBajo ? 'text-amber-500' : 'text-gray-800'}`}>
+                          {p.stock_actual}
+                          {stockBajo && !sinStock && <AlertTriangle size={12} className="inline ml-1 mb-0.5" />}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-right font-medium">${fmtPrecio(p.precio)}</td>
+                      <td className="px-4 py-3 text-center">
+                        <div className="flex gap-1 justify-center">
+                          <button
+                            onClick={() => setModal({ tipo: 'merma_ajuste', producto: p })}
+                            title="Merma / Ajuste"
+                            className="p-1.5 text-gray-400 hover:text-orange-600 hover:bg-orange-50 rounded"
+                          >
+                            <ChevronDown size={15} />
+                          </button>
+                          {p.activo ? (
+                            <button
+                              onClick={async () => {
+                                await fetch(`${API}/carpa/productos/${p.id}`, {
+                                  method: 'PATCH', headers: authHeaders(),
+                                  body: JSON.stringify({ activo: false }),
+                                });
+                                cargar();
+                              }}
+                              title="Desactivar producto"
+                              className="p-1.5 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded"
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          ) : (
+                            <button
+                              onClick={async () => {
+                                await fetch(`${API}/carpa/productos/${p.id}`, {
+                                  method: 'PATCH', headers: authHeaders(),
+                                  body: JSON.stringify({ activo: true }),
+                                });
+                                cargar();
+                              }}
+                              title="Reactivar producto"
+                              className="p-1.5 text-gray-400 hover:text-emerald-600 hover:bg-emerald-50 rounded text-xs"
+                            >
+                              ↩
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+
+      {tab === 'historial' && <Historial productos={productos} />}
+
+      {/* Modales */}
+      {modal === 'nuevo_producto' && <ModalNuevoProducto onGuardado={afterModal} onClose={() => setModal(null)} />}
+      {modal === 'importar_excel' && <ModalImportarExcel onGuardado={afterModal} onClose={() => setModal(null)} />}
+      {modal === 'carga_inicial' && <ModalLote tipo="carga_inicial" productos={productos} onGuardado={afterModal} onClose={() => setModal(null)} />}
+      {modal === 'reposicion' && <ModalLote tipo="reposicion" productos={productos} onGuardado={afterModal} onClose={() => setModal(null)} />}
+      {modal !== null && typeof modal === 'object' && modal.tipo === 'merma_ajuste' && (
+        <ModalMermaAjuste producto={modal.producto} onGuardado={afterModal} onClose={() => setModal(null)} />
+      )}
+
+      {/* Cerrar evento */}
+      {modal === 'cerrar_evento' && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="bg-white rounded-xl shadow-xl p-6 max-w-sm w-full">
+            <h3 className="text-lg font-semibold text-gray-900 mb-2">¿Cerrar evento?</h3>
+            <p className="text-sm text-gray-600 mb-5">
+              Se cerrará <strong>{eventoActivo.nombre}</strong>. No se podrán registrar más movimientos ni ventas.
+            </p>
+            <div className="flex gap-2 justify-end">
+              <button onClick={() => setModal(null)} className="px-4 py-2 text-sm border border-gray-300 rounded-lg hover:bg-gray-50">Cancelar</button>
+              <button onClick={cerrarEvento} className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white text-sm font-medium rounded-lg">
+                Cerrar evento
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+    </div>
+  );
+}
