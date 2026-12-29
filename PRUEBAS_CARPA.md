@@ -1,56 +1,72 @@
 # Pruebas de aceptación — Módulo Carpa
 
-Fecha de ejecución: 2026-12-29 · Rama `feature/carpa` · Lista de MODULO_CARPA.md §11.
+Fecha: 2026-12-29 · Rama `feature/carpa` · Lista de MODULO_CARPA.md §11, más pruebas adicionales.
 
 ## Cómo se corrió
 
-- Servidor real (`node backend/server.js`) en el puerto 4100 contra una **base descartable** `agencia_calidad_test`, creada desde `backend/db/schema.sql` y borrada al terminar. No se tocó la base de desarrollo de datos reales.
-- Pruebas por HTTP real (fetch) con tokens JWT firmados con el `JWT_SECRET` local para cada rol (admin, carpa, tickets, savean, comité, revisor). No se usó el endpoint de login.
-- Las tablas `carpa_*` las creó `runMigrations()` desde cero, igual que pasará en producción.
+- **Motor: MySQL 8.0.46** (la misma versión que producción), portable, escuchando solo en `127.0.0.1:3380`, separado de XAMPP. ZIP oficial `mysql-8.0.46-winx64.zip`; MD5 `003f527d5df61b663ff191038cd676bd`, coincide con el publicado en dev.mysql.com y con el `.md5` de la CDN oficial.
+- **`sql_mode` por defecto (estricto):** `ONLY_FULL_GROUP_BY, STRICT_TRANS_TABLES, NO_ZERO_IN_DATE, NO_ZERO_DATE, ERROR_FOR_DIVISION_BY_ZERO, NO_ENGINE_SUBSTITUTION`. Aislamiento por defecto `REPEATABLE-READ` (la venta fija `READ COMMITTED` por su cuenta).
+- Servidor real (`node backend/server.js`, puerto 4100) contra una **base descartable** creada desde cero; borrada al terminar. No se tocó ninguna base con datos reales.
+- Pruebas por HTTP real con tokens JWT firmados con el `JWT_SECRET` local para cada rol (admin, carpa, tickets, savean, comité, revisor). Las pruebas de la sección "base tipo producción" sí usan el login real.
+- Una corrida anterior del 2026-12-29 sobre MariaDB 10.4 (no estricto) pasó igual; se descarta como evidencia porque MariaDB habría aceptado en silencio el bug original de `usuario_id`.
 
-### ⚠ Limitación importante: motor de base de datos
+- Verificación del motor: 8.0.46 / sql_mode=IGNORE_SPACE,ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION / aislamiento por defecto=REPEATABLE-READ / modo estricto=true
+- Verificación del modo estricto: ✅ PASA — RECHAZÓ el UUID en una columna INT: WARN_DATA_TRUNCATED. Esto confirma que el `usuario_id INT` original habría fallado en MySQL 8; la versión actual con `VARCHAR(36)` guarda el UUID (prueba P5).
 
-La base local es **MariaDB 10.4.32**, no MySQL 8, y su `sql_mode` **no es estricto** (`IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,NO_ENGINE_SUBSTITUTION`). Producción debería ser MySQL 8 (a confirmar con el paso 1.1 de DEPLOY_CARPA.md). Consecuencias:
-- Las pruebas de concurrencia (3 y 4) usan `SELECT ... FOR UPDATE` y `READ COMMITTED`, que existen en ambos motores, pero **no se verificaron sobre MySQL 8**.
-- Los errores de tipo que MySQL 8 estricto rechazaría (como el `usuario_id` INT con UUIDs) **MariaDB local los habría aceptado en silencio**. La corrección a `VARCHAR(36)` se verificó por esquema (`information_schema`), no por el rechazo del INSERT.
-- Las migraciones `db/mysql8/` se corrieron en MariaDB (dos veces cada una). La sintaxis `PREPARE/EXECUTE` es estándar en ambos, pero no se ejecutaron en MySQL 8.
-
-## Resultados
+## Pruebas de aceptación (MODULO_CARPA.md §11)
 
 | # | Prueba | Estado | Detalle |
 |---|---|---|---|
 | 1 | Llevan 120, venden 105 y reponen 50: el stock da 65 | ✅ PASA | stock=65; ventas HTTP 201,201 |
 | 2 | Vender más de lo disponible da error y no guarda nada del detalle | ✅ PASA | HTTP 400 (Stock insuficiente para "Prod B". Disponible: 3.); ventas 2→2, movs venta 2→2; stock C intacto=10 |
-| 3 | Dos ventas simultáneas de la última unidad: solo una se registra | ✅ PASA | 2 simultáneas: 1 ok/1 rechazada, stock=0. Estrés 15 simultáneas sobre 1 unidad: 1 ok, stock=0, códigos=400,201. Corre sobre MariaDB, no MySQL 8. |
-| 4 | Reenviar una venta con igual `clave_cliente` no la duplica | ✅ PASA | secuencial: 201/200 mismo id; simultáneo con misma clave y stock suficiente: 200,201 misma venta, filas=1 |
-| 5 | Anular una venta devuelve el stock y la resta de los totales | ✅ PASA | anular HTTP 200; stock 29→30; total 10750→10700 (venta de $50) |
+| 3 | Dos ventas simultáneas de la última unidad: solo una se registra | ✅ PASA | 2 simultáneas: 1 ok/1 rechazada, stock=0. Estrés 15 simultáneas sobre 1 unidad: 1 ok, stock=0, códigos=201,400. Motor: 8.0.46. |
+| 4 | Reenviar una venta con igual `clave_cliente` no la duplica | ✅ PASA | secuencial: 201/200 mismo id; simultáneo con misma clave y stock suficiente: 201,200 misma venta, filas=1 |
+| 5 | Anular una venta devuelve el stock y la resta de los totales | ✅ PASA | anular HTTP 200; stock 29→30; total 10850→10800 (venta de $50) |
 | 6 | Cambiar un precio no modifica ventas anteriores ni su reimpresión | ✅ PASA | venta previa total=200, pu=100; venta nueva total=999 |
-| 7 | Una importación con una fila inválida no guarda ninguna | ✅ PASA | inválida: HTTP 400, productos 6→6; control válido: HTTP 201, 6→8 |
+| 7 | Una importación con una fila inválida no guarda ninguna | ✅ PASA | inválida: HTTP 400, productos 13→13; control válido: HTTP 201, 13→15 |
 | 8 | Anular una reposición ya vendida, que dejaría stock negativo, da error | ✅ PASA | venta 20 de 20: 201; anular reposición HTTP 400 (Anular dejaría stock negativo. Stock actual: 0, se anularían 10 unidades.); stock=0 |
 | 9 | El comprobante sale completo en 80 mm, con nombres largos y sin cortar importes | ⏳ PENDIENTE | PENDIENTE: requiere impresora térmica Hasar 180 / papel de 80 mm. Solo se puede probar el HTML en pantalla, no el corte real. |
 | 10 | Con la impresora apagada, la venta queda guardada y después se puede reimprimir | ⏳ PENDIENTE | PENDIENTE de impresora. Verificado solo el lado servidor: la venta se persiste sin depender de la impresión (fila presente=1) y GET /ventas/:id la devuelve completa para reimprimir. El flujo de impresión del navegador no se probó. |
 | 11 | El usuario `carpa` no accede a tickets ni SAVEAN, tampoco pidiéndolos directo a la API | ✅ PASA | con token carpa → /tickets:403, /savean/guias:403, /comite/tickets:403, /usuarios:403, /savean/solicitudes:403, /reportes/resumen:403; sin token → 401 |
 | 12 | Un usuario de SAVEAN no accede a `/api/carpa` | ✅ PASA | ping/productos/ventas → savean:403/403/403, tickets:403/403/403, comite:403/403/403; control carpa ping=200 |
 | 13 | Tickets, SAVEAN, comité y revisor funcionan igual que antes | ✅ PASA (solo humo, parcial) | humo a nivel API: tickets lista=200, savean guías=200, comité tickets=200, revisor tickets=403, admin usuarios=200, health=200. No se probó la interfaz en navegador ni se comparó contra main. |
-| 14 | `npm run build` termina sin errores | ✅ PASA | `tsc -b && vite build` terminó con `✓ built in 1m 52s`, sin errores de tipos. |
+| 14 | `npm run build` termina sin errores | ✅ PASA | `tsc -b && vite build` terminó con `✓ built in 21.87s`, sin errores. |
 
-**Resumen:** 12 pasan, 2 pendientes (9 y 10, requieren la impresora), 0 fallan. Más un caso borde nuevo (4b, abajo).
+**Resumen:** 12 pasan, 2 pendientes (9 y 10, requieren la impresora), 0 fallan.
 
-## Pruebas adicionales
+## Pruebas adicionales (MySQL 8.0.46)
 
-- **Migraciones `backend/db/mysql8/`:** ✅ PASA — columnas presentes 6/6, solicitudes_savean=1, índice=1; cada archivo corrió 2 veces sin error
-- **Arranque desde cero:** ✅ PASA — carpa_movimientos.usuario_id varchar(36); carpa_movimientos.anulado_por varchar(36); carpa_ventas.usuario_id varchar(36); carpa_ventas.anulada_por varchar(36)
-- **Falla de tablas carpa no tumba el sistema:** ✅ PASA — failed=false; /health=200; /tickets=200; log: ⚠ Falló la creación de tablas de carpa (el resto del sistema sigue): Can't create table `agencia_calidad_test2`.`carpa_ventas` (errno: 150 "Foreign key constraint is incorrectly formed")
+| Prueba | Estado | Detalle |
+|---|---|---|
+| 4b. Reintento simultáneo con la misma `clave_cliente` cuando la venta agota el stock (caso borde, **corregido**) | ✅ PASA | códigos=200,201, filas con esa clave=1, mismo id de venta=true. Repetido 5 veces con 3 pedidos simultáneos cada vez: 200/200/201 filas=1 / 200/200/201 filas=1 / 200/200/201 filas=1 / 200/200/201 filas=1 / 200/200/201 filas=1 |
+| 4c. Misma `clave_cliente` con productos distintos, simultáneo: cae por `ER_DUP_ENTRY` y devuelve la venta original | ✅ PASA | 200/201 filas=1 misma=true / 200/201 filas=1 misma=true / 200/201 filas=1 misma=true / 200/201 filas=1 misma=true / 200/201 filas=1 misma=true; stock total H1+H2=5 (esperado 5: una sola venta por clave descuenta, la perdedora hace rollback) |
+| Resumen: totales cuadran entre sí y con la base | ✅ PASA | api total=22443.25 ventas=30; base total=22443.25 ventas=30; por_dia=22443.25, por_producto=22443.25, por_medio=22443.25 |
+| Resumen: filtro por fecha | ✅ PASA | filtro 2026-12-28: total=187 (esperado 187), ventas=4, días=2026-12-28 |
+| Exportar CSV | ✅ PASA | bom=true, crlf=true, total=true, inyeccion=true, comillas=true, sumaProd=true, medios=true, decimalComa=true; 33 líneas, producto con fórmula → "'=SUMA(1+1);12;150", producto con ; y comillas → ""Té; ""frío""";13;94,25" |
+| Arranque desde una base sin tablas de carpa | ✅ PASA | carpa_movimientos.anulado_por varchar(36); carpa_movimientos.usuario_id varchar(36); carpa_ventas.anulada_por varchar(36); carpa_ventas.usuario_id varchar(36) |
+| Migraciones `backend/db/mysql8/` (quedan como referencia; **no se ejecutan en este deploy**) | ✅ PASA | columnas presentes 6/6, solicitudes_savean=1, índice=1; cada archivo corrió 2 veces sin error |
+| Si falla la creación de tablas carpa, tickets y SAVEAN arrancan igual | ✅ PASA | failed=false; /health=200; /tickets=200; log: ⚠ Falló la creación de tablas de carpa (el resto del sistema sigue): Failed to open the referenced table 'carpa_eventos' |
 
-## Hallazgo: caso borde 4b (no corregido)
+### Sobre el CSV
+El CSV se genera en el navegador (`Blob`), no en el servidor. La prueba ejecuta en Node el **código real** de `ResumenPage.tsx` (`csvCell`, `fmtFecha` y el cuerpo de `exportarCSV`, extraídos del archivo y compilados con esbuild) con los datos reales del endpoint `/resumen`. Verifica: BOM UTF-8, separador `;`, saltos `\r\n`, total y cantidad de ventas, decimales con coma, neutralización de fórmulas (`=SUMA(...)` sale como `'=SUMA(...)`), comillas y `;` dentro de nombres, y que la suma por producto iguale el total. **No** prueba el botón, la descarga ni cómo lo abre Excel.
 
-Si el cliente reenvía la misma venta (misma `clave_cliente`) **mientras la original todavía se está procesando** y esa venta agota el stock, la segunda petición responde **400 "Stock insuficiente"** en lugar de devolver la venta original.
+### Sobre 4b (corregido)
+Antes del arreglo, un reintento simultáneo de una venta que agotaba el stock respondía `400 Stock insuficiente` aunque la venta sí había quedado registrada. Ahora, tras bloquear los productos y antes de validar stock, se vuelve a buscar la `clave_cliente`; si existe, se devuelve la original (200). La búsqueda funciona porque la transacción es `READ COMMITTED`. Además se maneja `ER_DUP_ENTRY` devolviendo la venta original (prueba 4c). En 5 repeticiones con 3 pedidos simultáneos cada una: siempre 1 sola venta, stock en 0, respuestas `200/200/201`.
 
-- Resultado de la prueba: códigos=201,400, filas con esa clave=1, mensaje del rechazo: Stock insuficiente para "Prod G". Disponible: 0..
-- **No hay corrupción de datos:** queda una sola venta y el stock es correcto.
-- Con stock suficiente la misma carrera se resuelve bien (prueba 4: 200/201 con la misma venta).
-- El caso normal de reintento (la original ya terminó) funciona: devuelve la venta original.
-- Impacto: un reintento automático simultáneo con la última unidad podría mostrar un error aunque la venta sí quedó registrada. Arreglo posible: volver a consultar `clave_cliente` después de bloquear los productos y antes de chequear stock. No se modificó `carpa.js` porque no estaba en lo pedido.
+## Arranque sobre una base que representa producción
+
+Cómo se armó: esquema de `main` (`git show main:backend/db/schema.sql`) + las migraciones que producción ya tiene (`puede_solicitar`, `formularioId`, `solicitudes_savean`, tickets v2/v4) + tablas de SAVEAN de las migraciones del repo (planillas, entradas, ingresos) + el arranque del **backend de `main`** (extraído con `git archive`) para que cree sus propias tablas, igual que en producción. Quedaron 18 tablas, sin ninguna de carpa. Luego se arrancó el backend de `feature/carpa` sobre esa misma base.
+
+| # | Prueba | Estado | Detalle |
+|---|---|---|---|
+| P1 | Base "producción": esquema de main + migraciones de producción + arranque del backend de main, sin tablas de carpa | ✅ PASA | 18 tablas; login con el backend de main HTTP 200; tablas carpa=0 |
+| P2 | Al arrancar feature/carpa solo se agregan las 4 tablas de carpa | ✅ PASA | tablas nuevas: carpa_eventos, carpa_movimientos, carpa_productos, carpa_ventas; tablas quitadas: 0 |
+| P3 | Las tablas existentes no cambian (definición idéntica y mismo número de filas) | ✅ PASA | 18 tablas comparadas con SHOW CREATE TABLE; definiciones distintas: ninguna; filas distintas: ninguna |
+| P4 | Logs del arranque: carpa lista y sin avisos ⚠ | ✅ PASA | "✓ Tablas carpa listas" presente; avisos ⚠: ninguno |
+| P5 | Logins reales con usuarios existentes y flujo de carpa sobre la base tipo producción | ✅ PASA | logins admin:200, tickets:200, savean:200, carpa:200; evento 201, venta 201 con usuario_id=UUID guardado=true; /tickets=200, /savean/guias=200 |
+| P6 | Reiniciar el backend por segunda vez no cambia nada (idempotente) | ✅ PASA | definiciones iguales=true; avisos ⚠ en el 2º arranque: ninguno |
+
+**Límite:** es una aproximación. Producción tiene datos reales y puede tener tablas o columnas históricas que no están en el repo. Por eso el paso 1.5 de DEPLOY_CARPA.md y los backups siguen siendo necesarios.
 
 ## Pendiente (necesita la impresora / el puesto real)
 
@@ -59,7 +75,8 @@ Si el cliente reenvía la misma venta (misma `clave_cliente`) **mientras la orig
 
 ## Lo que estas pruebas NO cubren
 
-- La **interfaz en navegador** (flujo de pantallas de carpa, botón "Carpa" solo para admin, etc.): no se abrió un navegador.
-- La prueba 13 es un chequeo de humo a nivel API (los endpoints principales responden 200 con el usuario correcto). No se comparó contra `main` ni se ejercitaron todas las funciones de tickets, SAVEAN, comité y revisor. El revisor devolvió 403 porque el token de prueba no corresponde a un revisor real de `usuarios_revisores`; solo confirma que el endpoint está montado.
-- MySQL 8 estricto real (ver limitación arriba).
+- La **interfaz en navegador** (flujo de pantallas de carpa, botón "Carpa" solo para admin, botón de exportar CSV y su descarga, etc.): no se abrió un navegador.
+- La prueba 13 es un chequeo de humo a nivel API. No se comparó contra `main` ni se ejercitaron todas las funciones de tickets, SAVEAN, comité y revisor. El revisor devolvió 403 porque el token de prueba no corresponde a un revisor real de `usuarios_revisores`; solo confirma que el endpoint está montado.
+- Datos reales de producción, volumen y latencia reales.
+- El cambio `ea135dc` (fecha de SAVEAN en zona horaria Argentina) es de frontend y no está cubierto por estas pruebas; se verifica a mano en pantalla (ver DEPLOY_CARPA.md §4.3).
 

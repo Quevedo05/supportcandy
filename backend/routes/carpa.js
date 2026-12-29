@@ -569,6 +569,22 @@ router.post('/ventas', autenticar, soloCarpa, async (req, res) => {
         }
       }
 
+      // Idempotencia, segunda búsqueda: si un reintento simultáneo esperó el bloqueo
+      // de productos mientras la venta original se confirmaba, ahora esa venta ya
+      // existe. Hay que devolverla acá, ANTES de validar stock: si la original agotó
+      // el stock, el reintento fallaría con "Stock insuficiente" aunque la venta sí
+      // quedó registrada. Funciona porque la transacción es READ COMMITTED (seteado
+      // arriba): con REPEATABLE READ esta lectura usaría un snapshot anterior y no
+      // vería la venta recién confirmada. La primera búsqueda (más arriba) se hace
+      // fuera de la transacción por la misma razón.
+      const [[yaExiste]] = await conn.query(
+        'SELECT id FROM carpa_ventas WHERE clave_cliente = ?', [clave_cliente]
+      );
+      if (yaExiste) {
+        await conn.rollback();
+        return res.json(await buildVentaResponse(yaExiste.id));
+      }
+
       // Verificar stock (READ COMMITTED garantiza que vemos lo que T1 ya confirmó)
       for (const it of sortedItems) {
         const [[{ stock }]] = await conn.query(
