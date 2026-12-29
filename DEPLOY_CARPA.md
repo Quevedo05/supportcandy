@@ -86,7 +86,7 @@ Esperado: `varchar`, `36`. Carpa usa ese tipo en `usuario_id`.
 df -h /var/www/sistema /var/backups
 sudo du -sh /var/www/sistema/backend/uploads
 ```
-Hace falta espacio para: build (500 MB), dump de la base y copia de `uploads/`.
+Hace falta espacio para: build (500 MB), **dump de la base (del orden de 9,4 GB)** y copia de `uploads/`. Si `/var/backups` no tiene ese margen libre, no seguir.
 
 ### 1.4 El sistema funciona ahora
 ```bash
@@ -174,13 +174,14 @@ Anotar también cuántas instancias figuran para `supportcandy-api` en `pm2 stat
 ### 2.1 Base de datos
 El dump contiene datos personales de ciudadanos: se escribe **como root** y queda **legible solo para root**.
 ```bash
-sudo sh -c 'umask 077; mysqldump --single-transaction agencia_calidad > /var/backups/agencia_calidad_previo_carpa_$(date +%Y%m%d_%H%M%S).sql'
+sudo sh -c 'umask 077; mysqldump --single-transaction --max-allowed-packet=1G agencia_calidad > /var/backups/agencia_calidad_previo_carpa_$(date +%Y%m%d_%H%M%S).sql'
 sudo chmod 600 /var/backups/agencia_calidad_previo_carpa_*.sql
 sudo ls -l /var/backups/agencia_calidad_previo_carpa_*.sql
-sudo tail -1 /var/backups/agencia_calidad_previo_carpa_*.sql
+sudo sh -c 'tail -c 200 /var/backups/agencia_calidad_previo_carpa_*.sql | grep -q "Dump completed" && echo DUMP COMPLETO || echo DUMP INCOMPLETO'
 ```
-- `ls -l` debe mostrar permisos `-rw-------` y dueño `root root`, y un tamaño de más de 1 MB.
-- La última línea debe ser `-- Dump completed on ...`. Si no, borrar ese archivo y repetir.
+- `ls -l` debe mostrar permisos `-rw-------` y dueño `root root`, y un tamaño de varios GB (la base pesa unos 9,4 GB; el dump tarda y ocupa del orden de ese tamaño).
+- `--max-allowed-packet=1G` es **obligatorio**: sin eso el backup se corta con una base de este tamaño.
+- El control debe imprimir **`DUMP COMPLETO`** (busca `Dump completed` en los últimos 200 bytes). Si imprime `DUMP INCOMPLETO`, borrar ese archivo y repetir. **Nunca mostrar el final del archivo** (`tail` sin `grep -q`, `less`, `cat`): imprime datos de ciudadanos. Con más de un archivo `*previo_carpa_*.sql` en `/var/backups`, usar el nombre exacto del recién creado.
 - El redireccionamiento `>` va **dentro** de `sudo sh -c`: si se escribe afuera, lo hace tu usuario y no root.
 - No copiar el dump a otra máquina ni a una carpeta compartida sin cifrarlo.
 
