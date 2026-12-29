@@ -93,12 +93,13 @@ Detalle de C3 (cada corrida parte de la base restaurada):
 
 | # | Escenario | Estado | Resultado |
 |---|---|---|---|
-| L1 | Lock tomado, base **sin** tablas `carpa_*` | ✅ PASA | no arranca, sale con **código 78** (no 1), nunca escucha; log: `✗ [MIGRACIONES] No se obtuvo el lock ... en 3 s: lo tiene la conexión MySQL #N (usuario ..., N s, estado ...)` y `esta instancia NO arranca` |
-| L2 | Lock tomado, las 4 tablas `carpa_*` ya existen | ✅ PASA | arranca con `⚠ ... ARRANCA SIN HABER MIGRADO`; `/api/health` = `{"status":"ok","migraciones":"omitidas"}` |
+| L1 | Lock tomado, base **sin** tablas `carpa_*` | ✅ PASA | **arranca igual**; log: `✗ [MIGRACIONES] No se obtuvo el lock ... en 3 s: lo tiene la conexión MySQL #N (usuario ..., N s, estado ...)` y `⚠ ... ARRANCA SIN HABER MIGRADO. CARPA NO VA A FUNCIONAR hasta el próximo reinicio`; `/api/health` = `{"status":"ok","migraciones":"omitidas"}`; `/api/savean/guias`, `/api/tickets` y `/api/carpa/ping` responden 401 (rutas montadas, servidor en pie) |
+| L2 | Lock tomado, las 4 tablas `carpa_*` ya existen | ✅ PASA | arranca con `⚠ ... Las tablas de carpa existen, pero no se verificó el resto del esquema`; `/api/health` = `"migraciones":"omitidas"` |
+| L5 | Lock tomado y falta una tabla **previa** a carpa (se borró `comentarios`) | ✅ PASA | no arranca: `✗ ... Faltan tablas previas a carpa (comentarios): esta instancia NO arranca`, `exit(1)`, nunca escucha |
 | L3 | Arranque normal (sin nadie con el lock) | ✅ PASA | `/api/health` = `"migraciones":"ok"`, sin `✗` ni `⚠` de migraciones |
 | L4 | El lock se libera a los 3 s con espera de 20 s | ✅ PASA | arranca normal a los ~3,3 s, migra y crea las 4 tablas |
 
-Antes de este cambio, un lock vencido terminaba en `Failed to start server` + `exit(1)` y PM2 reiniciaba la instancia, que volvía a esperar 120 s: un bucle indefinido (un ciclo cada ~2 min). **No probado:** `stop_exit_codes` con PM2 real; lo que se probó es el código de salida 78 y los mensajes. Después de este cambio se repitieron las 5 rondas con 4 backends (5/5 OK) y las ventas simultáneas entre instancias (OK).
+Antes de este cambio, un lock vencido terminaba en `Failed to start server` + `exit(1)` y PM2 reiniciaba la instancia, que volvía a esperar 120 s: un bucle indefinido (un ciclo cada ~2 min). Ahora solo se niega a arrancar si faltan tablas previas a carpa. **No probado con PM2 real.** Se repitió también el arranque normal (L3) y la espera con liberación del candado (L4).
 
 **Control del build (DEPLOY_CARPA.md 3.4):** el valor por defecto de `VITE_API_URL` en el código es `http://localhost:3000/api`, no `localhost:4000`; el control anterior (`grep localhost:4000`) no habría detectado un build sin la variable. Corregido para buscar `localhost|127.0.0.1` y contar los archivos con la URL de producción. Verificado sobre `dist/` real (URL de producción en 10 archivos, 0 con `localhost`) y sobre dos builds de prueba rotos (sin variable: 7 archivos con `localhost:3000`; con `localhost:4000` exportada: 10 con `localhost:4000`, 0 con la URL de producción).
 

@@ -423,10 +423,9 @@ async function runMigrations() {
 // Si el proceso muere con el lock tomado, MySQL lo libera al cerrarse la conexión.
 //
 // Si el lock no se consigue (vence el tiempo; lo tiene una migración colgada o una
-// sesión MySQL abierta a mano), NO se arranca en silencio ni se reinicia en bucle:
-// ver start().
+// sesión MySQL abierta a mano), el servidor arranca igual pero avisando (log y
+// /api/health), para que tickets y SAVEAN no se caigan: ver start().
 const LOCK_MIGRACIONES_SEGUNDOS = Math.max(1, parseInt(process.env.MIGRACIONES_LOCK_SEGUNDOS, 10) || 120);
-const EXIT_LOCK_MIGRACIONES = 78; // ecosystem.config.js: stop_exit_codes, para que PM2 no reintente en bucle
 class LockMigracionesError extends Error {}
 
 // Quién tiene el lock (solo para el mensaje de error; si no hay permisos, se omite).
@@ -464,6 +463,17 @@ async function runMigrationsExclusivo() {
   }
 }
 
+// Tablas que ya existían antes de carpa. Si faltan, la base no está en condiciones de servir el sistema.
+const TABLAS_PREVIAS = ['usuarios', 'tickets', 'comentarios', 'formularios', 'guias_savean', 'solicitudes_savean'];
+async function tablasPreviasFaltantes() {
+  const { pool } = require('./db/connection');
+  const [rows] = await pool.query(
+    'SELECT TABLE_NAME AS t FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (?)',
+    [TABLAS_PREVIAS]);
+  const hay = new Set(rows.map((r) => r.t));
+  return TABLAS_PREVIAS.filter((t) => !hay.has(t));
+}
+
 async function carpaTablasListas() {
   const { pool } = require('./db/connection');
   const [[{ n }]] = await pool.query(
@@ -481,16 +491,19 @@ async function start() {
     } catch (err) {
       if (!(err instanceof LockMigracionesError)) throw err;
       console.error(`✗ [MIGRACIONES] ${err.message}`);
-      if (await carpaTablasListas()) {
-        // Otra instancia ya creó las tablas de este deploy: se sirve, pero a la vista de todos.
-        migracionesOmitidas = true;
-        console.warn('⚠ [MIGRACIONES] ESTA INSTANCIA ARRANCA SIN HABER MIGRADO. Las tablas de carpa existen, pero no se verificó el resto del esquema. '
-          + 'Revisar quién tiene el lock y reiniciar esta instancia. /api/health informa migraciones:"omitidas".');
-      } else {
-        console.error('✗ [MIGRACIONES] Faltan tablas de carpa y no se pueden crear sin el lock: esta instancia NO arranca. '
-          + `Código de salida ${EXIT_LOCK_MIGRACIONES} (PM2 no la reinicia sola). Resolver el lock y recién después: pm2 restart.`);
-        process.exit(EXIT_LOCK_MIGRACIONES);
+      const faltan = await tablasPreviasFaltantes();
+      if (faltan.length) {
+        // Sin las tablas de tickets/usuarios/SAVEAN no hay sistema que servir: no se arranca.
+        console.error(`✗ [MIGRACIONES] Faltan tablas previas a carpa (${faltan.join(', ')}): esta instancia NO arranca.`);
+        process.exit(1);
       }
+      // Se sirve igual: tickets y SAVEAN no pueden caerse porque no se pudo migrar.
+      migracionesOmitidas = true;
+      const carpaOk = await carpaTablasListas();
+      console.warn('⚠ [MIGRACIONES] ESTA INSTANCIA ARRANCA SIN HABER MIGRADO. '
+        + (carpaOk ? 'Las tablas de carpa existen, pero no se verificó el resto del esquema. '
+                   : 'CARPA NO VA A FUNCIONAR hasta el próximo reinicio (faltan sus tablas). Tickets y SAVEAN no se afectan. ')
+        + 'Revisar quién tiene el lock y reiniciar esta instancia. /api/health informa migraciones:"omitidas".');
     }
     app.listen(PORT, () => {
       console.log(`Server running on port ${PORT}`);
