@@ -91,8 +91,10 @@ app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: false, limit: '50mb' }));
 
 // ─── Health check ─────────────────────────────────────────────────────────────
+// 'migraciones' vale 'omitidas' si esta instancia arrancó sin poder migrar (ver start()).
+let migracionesOmitidas = false;
 app.get('/api/health', (_req, res) => {
-  res.json({ status: 'ok', timestamp: new Date().toISOString() });
+  res.json({ status: 'ok', migraciones: migracionesOmitidas ? 'omitidas' : 'ok', timestamp: new Date().toISOString() });
 });
 
 // ─── Static: comprobantes de pago ─────────────────────────────────────────────
@@ -419,13 +421,39 @@ async function runMigrations() {
 // Se serializan con un lock de MySQL (GET_LOCK): las demás esperan su turno y,
 // como todas las migraciones son idempotentes, encuentran el trabajo hecho.
 // Si el proceso muere con el lock tomado, MySQL lo libera al cerrarse la conexión.
+//
+// Si el lock no se consigue (vence el tiempo; lo tiene una migración colgada o una
+// sesión MySQL abierta a mano), NO se arranca en silencio ni se reinicia en bucle:
+// ver start().
+const LOCK_MIGRACIONES_SEGUNDOS = Math.max(1, parseInt(process.env.MIGRACIONES_LOCK_SEGUNDOS, 10) || 120);
+const EXIT_LOCK_MIGRACIONES = 78; // ecosystem.config.js: stop_exit_codes, para que PM2 no reintente en bucle
+class LockMigracionesError extends Error {}
+
+// Quién tiene el lock (solo para el mensaje de error; si no hay permisos, se omite).
+async function quienTieneElLock(conn, lockName) {
+  try {
+    const [[u]] = await conn.query('SELECT IS_USED_LOCK(?) AS id', [lockName]);
+    if (!u.id) return 'ya no lo tiene nadie (se liberó justo al vencer)';
+    const [rows] = await conn.query(
+      'SELECT USER, TIME, STATE FROM information_schema.PROCESSLIST WHERE ID = ?', [u.id]);
+    return rows.length
+      ? `lo tiene la conexión MySQL #${u.id} (usuario ${rows[0].USER}, ${rows[0].TIME} s, estado ${rows[0].STATE || '-'})`
+      : `lo tiene la conexión MySQL #${u.id}`;
+  } catch {
+    return 'no se pudo averiguar quién lo tiene';
+  }
+}
+
 async function runMigrationsExclusivo() {
   const { pool } = require('./db/connection');
   const lockName = `migraciones:${process.env.DB_NAME || 'agencia_calidad'}`;
   const lockConn = await pool.getConnection();
   try {
-    const [[r]] = await lockConn.query('SELECT GET_LOCK(?, 120) AS ok', [lockName]);
-    if (Number(r.ok) !== 1) throw new Error('No se pudo obtener el lock de migraciones (esperó 120 s)');
+    const [[r]] = await lockConn.query('SELECT GET_LOCK(?, ?) AS ok', [lockName, LOCK_MIGRACIONES_SEGUNDOS]);
+    if (Number(r.ok) !== 1) { // 0 = venció el tiempo; NULL = error de MySQL
+      throw new LockMigracionesError(
+        `No se obtuvo el lock de migraciones "${lockName}" en ${LOCK_MIGRACIONES_SEGUNDOS} s: ${await quienTieneElLock(lockConn, lockName)}.`);
+    }
     try {
       await runMigrations();
     } finally {
@@ -436,10 +464,34 @@ async function runMigrationsExclusivo() {
   }
 }
 
+async function carpaTablasListas() {
+  const { pool } = require('./db/connection');
+  const [[{ n }]] = await pool.query(
+    `SELECT COUNT(*) AS n FROM information_schema.TABLES
+      WHERE TABLE_SCHEMA = DATABASE()
+        AND TABLE_NAME IN ('carpa_eventos','carpa_productos','carpa_ventas','carpa_movimientos')`);
+  return Number(n) === 4;
+}
+
 async function start() {
   try {
     await testConnection();
-    await runMigrationsExclusivo();
+    try {
+      await runMigrationsExclusivo();
+    } catch (err) {
+      if (!(err instanceof LockMigracionesError)) throw err;
+      console.error(`✗ [MIGRACIONES] ${err.message}`);
+      if (await carpaTablasListas()) {
+        // Otra instancia ya creó las tablas de este deploy: se sirve, pero a la vista de todos.
+        migracionesOmitidas = true;
+        console.warn('⚠ [MIGRACIONES] ESTA INSTANCIA ARRANCA SIN HABER MIGRADO. Las tablas de carpa existen, pero no se verificó el resto del esquema. '
+          + 'Revisar quién tiene el lock y reiniciar esta instancia. /api/health informa migraciones:"omitidas".');
+      } else {
+        console.error('✗ [MIGRACIONES] Faltan tablas de carpa y no se pueden crear sin el lock: esta instancia NO arranca. '
+          + `Código de salida ${EXIT_LOCK_MIGRACIONES} (PM2 no la reinicia sola). Resolver el lock y recién después: pm2 restart.`);
+        process.exit(EXIT_LOCK_MIGRACIONES);
+      }
+    }
     app.listen(PORT, () => {
       console.log(`Server running on port ${PORT}`);
       console.log(`Allowed CORS origins: ${allowedOrigins.join(', ') || '(none configured)'}`);

@@ -1,20 +1,23 @@
 <!DOCTYPE html>
 <!--
-  Demo del comprobante en 80 mm — abrir en Chrome y usar Ctrl+P para verlo como PDF.
-  Configurar impresora: "Guardar como PDF", tamaño personalizado 80mm × auto, sin márgenes.
+  Demo del comprobante para la OCOM OCPP-80A: papel de 79,5 mm, ancho imprimible 72 mm (centrado).
+  Abrir en Chrome y usar Ctrl+P: "Guardar como PDF", tamaño personalizado 79,5 mm × auto, sin márgenes.
+  Debe mantenerse igual a generarComprobanteHTML() de VenderPage.tsx.
 -->
 <html>
 <head>
 <meta charset="utf-8">
-<title>Demo comprobante 80 mm</title>
+<title>Demo comprobante 79,5 mm (OCPP-80A)</title>
 <style>
-  @page { margin: 0; size: 80mm auto; }
+  @page { margin: 0; size: 79.5mm auto; }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body {
     font-family: 'Courier New', Courier, monospace;
     font-size: 10pt;
-    width: 80mm;
-    padding: 3mm 2mm 6mm;
+    width: 72mm;
+    margin-left: 3.75mm;
+    padding: 3mm 0 0;
+    overflow-wrap: anywhere;
     color: #000;
     background: #fff;
     -webkit-print-color-adjust: exact;
@@ -25,15 +28,20 @@
   .sep    { border-top: 1px dashed #000; margin: 2mm 0; }
   .header-title  { font-size: 11pt; font-weight: bold; text-align: center; }
   .header-evento { font-size: 9pt; text-align: center; }
-  .item-nombre { font-size: 9pt; word-break: break-word; margin-top: 1mm; }
-  .item-row  { display: flex; justify-content: space-between; padding-left: 3mm; font-size: 9.5pt; }
-  .total-row { display: flex; justify-content: space-between; font-weight: bold; font-size: 11pt; margin: 1mm 0; }
+  .item-nombre { font-size: 9pt; margin-top: 1mm; }
+  .item-row  { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 2mm; padding-left: 3mm; font-size: 9.5pt; }
+  .item-row span { white-space: nowrap; }
+  .item-row span:last-child { margin-left: auto; }
+  .total-row { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 2mm; font-weight: bold; font-size: 11pt; margin: 1mm 0; }
+  .total-row span { white-space: nowrap; }
+  .total-row span:last-child { margin-left: auto; }
   .pago      { font-size: 9.5pt; }
   .footer    { text-align: center; font-size: 9pt; margin-top: 2mm; line-height: 1.4; }
+  .corte     { height: 18mm; }  /* espacio en blanco para el corte parcial */
   /* Vista previa en pantalla */
   @media screen {
     html { background: #e5e7eb; display: flex; justify-content: center; padding: 20px; }
-    body { box-shadow: 0 4px 20px rgba(0,0,0,.2); }
+    body { margin-left: 0; box-shadow: 0 4px 20px rgba(0,0,0,.2); }
   }
 </style>
 </head>
@@ -85,5 +93,6 @@
     <div>Comprobante no válido como</div>
     <div>factura</div>
   </div>
+  <div class="corte"></div>
 </body>
 </html>

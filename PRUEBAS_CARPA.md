@@ -25,7 +25,7 @@ Fecha: 2026-12-29 · Rama `feature/carpa` · Lista de MODULO_CARPA.md §11, más
 | 6 | Cambiar un precio no modifica ventas anteriores ni su reimpresión | ✅ PASA | venta previa total=200, pu=100; venta nueva total=999 |
 | 7 | Una importación con una fila inválida no guarda ninguna | ✅ PASA | inválida: HTTP 400, productos 13→13; control válido: HTTP 201, 13→15 |
 | 8 | Anular una reposición ya vendida, que dejaría stock negativo, da error | ✅ PASA | venta 20 de 20: 201; anular reposición HTTP 400 (Anular dejaría stock negativo. Stock actual: 0, se anularían 10 unidades.); stock=0 |
-| 9 | El comprobante sale completo en 80 mm, con nombres largos y sin cortar importes | ⏳ PENDIENTE | PENDIENTE: requiere impresora térmica Hasar 180 / papel de 80 mm. Solo se puede probar el HTML en pantalla, no el corte real. |
+| 9 | El comprobante sale completo en papel de 79,5 mm (72 mm imprimibles), con nombres largos y sin cortar importes | ⏳ PENDIENTE | PENDIENTE: requiere la OCOM OCPP-80A real. Sí se verificó en Chrome headless que, con nombres de 80 caracteres, una palabra de 64 letras sin espacios, cantidad 1000 e importes de hasta $ 1.250.000.550,00, todo el contenido queda entre 3,75 y 75,75 mm (72 mm) y deja 18 mm libres al final. No se probó el corte real. |
 | 10 | Con la impresora apagada, la venta queda guardada y después se puede reimprimir | ⏳ PENDIENTE | PENDIENTE de impresora. Verificado solo el lado servidor: la venta se persiste sin depender de la impresión (fila presente=1) y GET /ventas/:id la devuelve completa para reimprimir. El flujo de impresión del navegador no se probó. |
 | 11 | El usuario `carpa` no accede a tickets ni SAVEAN, tampoco pidiéndolos directo a la API | ✅ PASA | con token carpa → /tickets:403, /savean/guias:403, /comite/tickets:403, /usuarios:403, /savean/solicitudes:403, /reportes/resumen:403; sin token → 401 |
 | 12 | Un usuario de SAVEAN no accede a `/api/carpa` | ✅ PASA | ping/productos/ventas → savean:403/403/403, tickets:403/403/403, comite:403/403/403; control carpa ping=200 |
@@ -89,11 +89,24 @@ Detalle de C3 (cada corrida parte de la base restaurada):
 - 60 ventas simultáneas con dos productos en orden cruzado (B+C / C+B) entre las 4 instancias → 60×201, sin deadlocks.
 - Consistencia: stock igual en las 4 instancias y coincide con los movimientos, ningún stock negativo, ninguna venta sin movimientos, total de cada venta = suma de sus ítems, ninguna `clave_cliente` repetida; logs de los 4 backends sin errores.
 
+**Candado vencido (4 escenarios, `MIGRACIONES_LOCK_SEGUNDOS=3`, otra sesión MySQL sostiene el `GET_LOCK`):**
+
+| # | Escenario | Estado | Resultado |
+|---|---|---|---|
+| L1 | Lock tomado, base **sin** tablas `carpa_*` | ✅ PASA | no arranca, sale con **código 78** (no 1), nunca escucha; log: `✗ [MIGRACIONES] No se obtuvo el lock ... en 3 s: lo tiene la conexión MySQL #N (usuario ..., N s, estado ...)` y `esta instancia NO arranca` |
+| L2 | Lock tomado, las 4 tablas `carpa_*` ya existen | ✅ PASA | arranca con `⚠ ... ARRANCA SIN HABER MIGRADO`; `/api/health` = `{"status":"ok","migraciones":"omitidas"}` |
+| L3 | Arranque normal (sin nadie con el lock) | ✅ PASA | `/api/health` = `"migraciones":"ok"`, sin `✗` ni `⚠` de migraciones |
+| L4 | El lock se libera a los 3 s con espera de 20 s | ✅ PASA | arranca normal a los ~3,3 s, migra y crea las 4 tablas |
+
+Antes de este cambio, un lock vencido terminaba en `Failed to start server` + `exit(1)` y PM2 reiniciaba la instancia, que volvía a esperar 120 s: un bucle indefinido (un ciclo cada ~2 min). **No probado:** `stop_exit_codes` con PM2 real; lo que se probó es el código de salida 78 y los mensajes. Después de este cambio se repitieron las 5 rondas con 4 backends (5/5 OK) y las ventas simultáneas entre instancias (OK).
+
+**Control del build (DEPLOY_CARPA.md 3.4):** el valor por defecto de `VITE_API_URL` en el código es `http://localhost:3000/api`, no `localhost:4000`; el control anterior (`grep localhost:4000`) no habría detectado un build sin la variable. Corregido para buscar `localhost|127.0.0.1` y contar los archivos con la URL de producción. Verificado sobre `dist/` real (URL de producción en 10 archivos, 0 con `localhost`) y sobre dos builds de prueba rotos (sin variable: 7 archivos con `localhost:3000`; con `localhost:4000` exportada: 10 con `localhost:4000`, 0 con la URL de producción).
+
 **Estado en memoria de `routes/carpa.js`:** revisado completo. A nivel de módulo solo hay `express`, `autenticar`, `pool` y `router`; no hay `Map`, `Set`, caché, contadores ni temporizadores. Todo el estado (eventos, stock, ventas, idempotencia por `clave_cliente`) vive en MySQL, así que no depende de qué instancia atienda cada petición. Único detalle: `POST /ventas` hace `SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED` sobre una conexión del pool y no lo revierte; queda en esa conexión (es por conexión, no se comparte entre instancias) y solo afecta a quien la reutilice después en esa misma instancia. No hay efecto observado.
 
 ## Pendiente (necesita la impresora / el puesto real)
 
-- **9. Comprobante en 80 mm:** probar en la PC de la carpa con la Hasar 180 y papel de 80 mm, con productos de nombre largo e importes grandes (ver `README_CARPA_PC.md`).
+- **9. Comprobante en 79,5 mm:** probar en la PC de la carpa con la OCOM OCPP-80A (papel de 79,5 mm, 72 mm imprimibles, corte parcial), ajustando `ESPACIO_CORTE_MM` si el corte pasa por el texto, con productos de nombre largo e importes grandes (ver `README_CARPA_PC.md`).
 - **10. Impresora apagada:** apagar la impresora, vender, confirmar que la venta aparece en Resumen, encender y reimprimir desde el historial. Solo se verificó el lado servidor (la venta se guarda y `GET /ventas/:id` la devuelve completa).
 
 ## Lo que estas pruebas NO cubren

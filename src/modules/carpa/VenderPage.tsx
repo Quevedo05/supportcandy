@@ -5,7 +5,14 @@ import type { CarpaProducto, CarpaEvento, CarpaVenta, VentaCompleta, MedioPago }
 import { MEDIO_PAGO_LABEL } from './carpa.types';
 
 const API = (import.meta.env as Record<string, string>).VITE_API_URL;
-const ANCHO_PAPEL_MM: 58 | 80 = 80;
+// Comandera OCOM OCPP-80A: papel de 79,5 mm, ancho imprimible 72 mm (centrado: 3,75 mm de cada lado),
+// corte parcial activado desde el driver. Nada del contenido puede pasar de AREA_IMPRIMIBLE_MM.
+const PAPEL_MM = 79.5;
+const AREA_IMPRIMIBLE_MM = 72;
+const MARGEN_IZQ_MM = (PAPEL_MM - AREA_IMPRIMIBLE_MM) / 2;
+// Espacio en blanco al final: el cortador está unos milímetros más abajo que la cabeza de impresión.
+// Si el corte pasa por encima de la última línea, subir este valor; si sobra mucho papel, bajarlo.
+const ESPACIO_CORTE_MM = 18;
 
 function authHeaders() {
   const t = localStorage.getItem('sc_token');
@@ -26,6 +33,11 @@ function fmtFechaAR(s: string) {
 
 // ── Comprobante ───────────────────────────────────────────────────────────────
 
+// Los nombres de producto y del evento los carga el usuario: se escapan para que un "<" no rompa el comprobante.
+function esc(t: string) {
+  return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
 function generarComprobanteHTML(vc: VentaCompleta, esReimpresion = false): string {
   const { venta, evento, items } = vc;
   const nro = String(venta.id).padStart(6, '0');
@@ -33,7 +45,7 @@ function generarComprobanteHTML(vc: VentaCompleta, esReimpresion = false): strin
   const anulada = Number(venta.anulada) === 1;
 
   const itemsHTML = items.map(it => `
-    <div class="item-nombre">${it.producto_nombre}</div>
+    <div class="item-nombre">${esc(it.producto_nombre)}</div>
     <div class="item-row">
       <span>${it.cantidad}&nbsp;x&nbsp;$&nbsp;${fmtPrecio(it.precio_unitario)}</span>
       <span>$&nbsp;${fmtPrecio(it.subtotal)}</span>
@@ -44,15 +56,18 @@ function generarComprobanteHTML(vc: VentaCompleta, esReimpresion = false): strin
 <head>
 <meta charset="utf-8">
 <style>
-  @page { margin: 0; size: ${ANCHO_PAPEL_MM}mm auto; }
+  @page { margin: 0; size: ${PAPEL_MM}mm auto; }
   * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: #fff; }
   body {
     font-family: 'Courier New', Courier, monospace;
     font-size: 10pt;
-    width: ${ANCHO_PAPEL_MM}mm;
-    padding: 3mm 2mm 6mm;
+    /* Todo el contenido dentro de los 72 mm imprimibles, centrado en el papel de 79,5 mm */
+    width: ${AREA_IMPRIMIBLE_MM}mm;
+    margin-left: ${MARGEN_IZQ_MM}mm;
+    padding: 3mm 0 0;
     color: #000;
-    background: #fff;
+    overflow-wrap: anywhere;   /* un nombre largo se parte en otra línea, nunca se corta */
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
@@ -61,18 +76,24 @@ function generarComprobanteHTML(vc: VentaCompleta, esReimpresion = false): strin
   .sep    { border-top: 1px dashed #000; margin: 2mm 0; }
   .header-title  { font-size: 11pt; font-weight: bold; text-align: center; }
   .header-evento { font-size: 9pt; text-align: center; }
-  .estado { font-size: 13pt; font-weight: bold; text-align: center; letter-spacing: 1px; margin: 1mm 0; }
+  .estado { font-size: 13pt; font-weight: bold; text-align: center; letter-spacing: 0; margin: 1mm 0; }
   .reimp  { font-size: 9pt; font-weight: bold; text-align: center; }
-  .item-nombre { font-size: 9pt; word-break: break-word; margin-top: 1mm; }
-  .item-row  { display: flex; justify-content: space-between; padding-left: 3mm; font-size: 9.5pt; }
-  .total-row { display: flex; justify-content: space-between; font-weight: bold; font-size: 11pt; margin: 1mm 0; }
+  .item-nombre { font-size: 9pt; margin-top: 1mm; }
+  /* cantidad x precio a la izquierda, subtotal a la derecha; si no entran juntos, el subtotal baja a la línea siguiente sin cortarse */
+  .item-row  { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 2mm; padding-left: 3mm; font-size: 9.5pt; }
+  .item-row span { white-space: nowrap; }
+  .item-row span:last-child { margin-left: auto; }
+  .total-row { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 2mm; font-weight: bold; font-size: 11pt; margin: 1mm 0; }
+  .total-row span { white-space: nowrap; }
+  .total-row span:last-child { margin-left: auto; }
   .pago      { font-size: 9.5pt; }
   .footer    { text-align: center; font-size: 9pt; margin-top: 2mm; line-height: 1.4; }
+  .corte     { height: ${ESPACIO_CORTE_MM}mm; }
 </style>
 </head>
 <body>
   <div class="header-title">AGENCIA CALIDAD SAN JUAN</div>
-  <div class="header-evento">${evento.nombre}${evento.lugar ? ' — ' + evento.lugar : ''}</div>
+  <div class="header-evento">${esc(evento.nombre)}${evento.lugar ? ' — ' + esc(evento.lugar) : ''}</div>
   ${esReimpresion ? '<div class="reimp">— REIMPRESIÓN —</div>' : ''}
   ${anulada ? '<div class="estado">*** ANULADA ***</div>' : ''}
   <div class="sep"></div>
@@ -89,6 +110,7 @@ function generarComprobanteHTML(vc: VentaCompleta, esReimpresion = false): strin
     <div>Comprobante no válido como</div>
     <div>factura</div>
   </div>
+  <div class="corte"></div>
 </body>
 </html>`;
 }

@@ -230,11 +230,16 @@ Repetir el control del paso **1.6** (el pull no toca los `.env*`, pero se confir
 ```bash
 cd /var/www/sistema
 sudo npm run build
-grep -r "sistema.agenciacalidadsanjuan" dist/assets/*.js | head -3
-grep -rl "localhost:4000" dist/assets/*.js | head -3        # debe salir VACÍO
+echo "archivos con la URL de producción (esperado: 1 o más):"
+grep -rl "sistema.agenciacalidadsanjuan.com.ar/api" dist/assets | wc -l
+echo "archivos con localhost o 127.0.0.1 (esperado: 0):"
+grep -rlE "localhost|127\.0\.0\.1" dist/assets | wc -l
+grep -rhoE "https?://[A-Za-z0-9.:-]*(localhost|127\.0\.0\.1)[A-Za-z0-9:/._-]*" dist/assets | sort -u     # esperado: vacío
 ls -l dist/index.html
 ```
-Tarda 1–2 minutos y debe terminar sin errores. Debe aparecer la URL de producción y **no** debe aparecer `localhost:4000`.
+Tarda 1–2 minutos y debe terminar sin errores. Debe haber **1 o más** archivos con la URL de producción y **0** con `localhost` / `127.0.0.1`. (Se usan `-l` y `-o` a propósito: los `.js` son una sola línea enorme y un `grep` común vuelca el archivo entero.)
+
+> **Por qué se busca `localhost` y no `localhost:4000`.** Si `VITE_API_URL` no está definida en ningún `.env*`, el código usa como valor por defecto **`http://localhost:3000/api`** (puerto **3000**, está repetido en unos 20 archivos de `src/`). Con un build así, la búsqueda de `localhost:4000` daba "vacío" y el control pasaba aunque la web quedara apuntando a `localhost`. Se comprobó con tres builds locales: con las variables bien definidas no queda ningún `localhost` en `dist/` (Vite reemplaza la variable y descarta el valor por defecto); sin `VITE_API_URL` quedan 7 archivos con `localhost:3000` y ninguno con `localhost:4000`; con `VITE_API_URL=http://localhost:4000/api` exportada en la shell quedan 10 archivos con `localhost:4000` y ninguno con la URL de producción.
 **Si el build falla o `dist/` queda incompleto**, restaurar de inmediato la copia del paso 2.2 para que la web vuelva a funcionar mientras se investiga:
 ```bash
 sudo rm -rf /var/www/sistema/dist
@@ -257,6 +262,13 @@ sudo pm2 logs supportcandy-api --lines 80 --nostream | grep -i -E "carpa|Server 
 - Las instancias se coordinan con un candado de MySQL (`GET_LOCK('migraciones:<base>', 120 s)` en `backend/server.js`), así que aunque arranquen varias a la vez (un `restart`, un crash en cadena) las migraciones se ejecutan de a una. Sin ese candado, arrancar 4 instancias a la vez sobre una base sin tablas de carpa produjo `Deadlock found when trying to get lock` e instancias caídas con `exit(1)` en 5 de 5 pruebas.
 - **No se probó con PM2 real** (en la máquina de desarrollo no está instalado): lo que se verificó es el arranque simultáneo de 4 procesos Node con el mismo `server.js`. Si el `reload` no sale como se espera, `sudo pm2 restart supportcandy-api` también es válido y, con el candado, seguro.
 - Si el frontend pasa por el proceso `sistema` (resultado de 1.7) y el índice nuevo no se ve, ese proceso es otro: `sudo pm2 restart sistema`.
+
+**Si el candado vence (120 s sin conseguirlo).** Quiere decir que algo lo tiene tomado: una migración colgada en otra instancia o una sesión de MySQL abierta a mano. El código no arranca en silencio ni reintenta en bucle; según el estado de la base:
+- **Las 4 tablas `carpa_*` ya existen** (otra instancia las creó): la instancia **arranca igual pero avisa** con `✗ [MIGRACIONES] No se obtuvo el lock ... lo tiene la conexión MySQL #N` y `⚠ [MIGRACIONES] ESTA INSTANCIA ARRANCA SIN HABER MIGRADO`, y `/api/health` pasa a devolver `"migraciones":"omitidas"` (con `"status":"ok"`). Esa instancia no verificó el resto del esquema: buscar quién tiene el lock y reiniciarla cuando se libere.
+- **Faltan tablas de carpa**: la instancia **no arranca**, escribe `✗ [MIGRACIONES] ... esta instancia NO arranca` y sale con **código 78**. `ecosystem.config.js` declara `stop_exit_codes: [78]` para que PM2 **no** la reinicie sola (debería quedar detenida y visible en `pm2 status`) en vez de volver a esperar 120 s una y otra vez.
+- Para ver quién lo tiene: `sudo mysql -N -e "SELECT IS_USED_LOCK('migraciones:agencia_calidad');"` devuelve el id de conexión (`NULL` = libre); luego `sudo mysql -e "SHOW FULL PROCESSLIST;"` y buscar ese id. Si es una sesión colgada, `KILL <id>;` la libera (hacerlo solo sabiendo qué es).
+- Los 120 s se pueden cambiar con la variable de entorno `MIGRACIONES_LOCK_SEGUNDOS` (solo para pruebas).
+- **Límite:** `stop_exit_codes` se aplica cuando PM2 lee `ecosystem.config.js` al crear el proceso; un `pm2 reload`/`restart` no relee ese archivo. En producción el proceso se creó con el archivo anterior, así que hasta que se recree (`pm2 delete` + `pm2 start ecosystem.config.js`, con un corte breve) el comportamiento ante el código 78 es el reintento de siempre de PM2, con el mensaje claro en el log. Tampoco se probó con PM2 real. Confirmar que la versión (`sudo pm2 -v`) soporta `stop_exit_codes` (según la documentación de PM2 5.x; no verificado).
 
 Esperado en los logs: `✓ Tablas carpa listas` (una vez) y `Server running on port ...` (una por instancia). Los procesos deben quedar `online`, ninguno con reinicios en aumento.
 Si aparece `⚠ Falló la creación de tablas de carpa`, el resto del sistema **sí arrancó** (tickets y SAVEAN funcionan); solo carpa no. Copiar el error y no seguir con la verificación de carpa.
@@ -287,7 +299,7 @@ Esperado: 4 filas, todas `varchar(36)`.
 
 ### 4.4 API
 ```bash
-curl -s https://sistema.agenciacalidadsanjuan.com.ar/api/health
+curl -s https://sistema.agenciacalidadsanjuan.com.ar/api/health          # esperado: "status":"ok" y "migraciones":"ok" (si dice "omitidas", ver 3.5)
 curl -s https://sistema.agenciacalidadsanjuan.com.ar/api/carpa/ping -H "Authorization: Bearer <token_de_usuario_carpa>"
 ```
 
@@ -353,4 +365,4 @@ No se toca en el rollback. Si por error faltara contenido: `sudo cp -a /var/back
 
 ## Nota sobre runMigrations()
 
-Al reiniciar, `runMigrations()` corre solo, **una vez por instancia** (4 en cluster). Se ejecuta dentro de `runMigrationsExclusivo()`, que toma un `GET_LOCK` de MySQL (espera hasta 120 s) para que las instancias no migren a la vez; si no se obtiene el candado, esa instancia termina con `exit(1)` y PM2 la reinicia. La creación de tablas `carpa_*` está aislada en su propio `try/catch`: si falla, se registra `⚠ Falló la creación de tablas de carpa...` y tickets y SAVEAN arrancan igual. Cualquier otro error de `runMigrations()` (las migraciones previas) termina el proceso con `exit(1)` y PM2 lo reinicia en bucle: ver `sudo pm2 logs supportcandy-api --lines 50` y volver atrás con la sección 5.
+Al reiniciar, `runMigrations()` corre solo, **una vez por instancia** (4 en cluster). Se ejecuta dentro de `runMigrationsExclusivo()`, que toma un `GET_LOCK` de MySQL (espera hasta 120 s) para que las instancias no migren a la vez; si no se obtiene (vence a los 120 s), no se arranca en silencio ni en bucle: ver los casos en 3.5 (arranca avisando con `"migraciones":"omitidas"` si las tablas de carpa ya existen; si no, sale con código 78 y PM2 no la reinicia). La creación de tablas `carpa_*` está aislada en su propio `try/catch`: si falla, se registra `⚠ Falló la creación de tablas de carpa...` y tickets y SAVEAN arrancan igual. Cualquier otro error de `runMigrations()` (las migraciones previas) termina el proceso con `exit(1)` y PM2 lo reinicia en bucle: ver `sudo pm2 logs supportcandy-api --lines 50` y volver atrás con la sección 5.

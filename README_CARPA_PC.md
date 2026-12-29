@@ -1,35 +1,42 @@
 # Configuración de la PC de la Carpa
 
-Instrucciones para preparar la computadora del punto de venta para imprimir comprobantes en la comandera térmica.
+Instrucciones para preparar la computadora del punto de venta para imprimir comprobantes en la comandera térmica OCOM OCPP-80A.
 
 ---
 
-## 1. Instalar el driver de la Hasar 180
+## 1. Instalar el driver de la OCOM OCPP-80A
 
-1. Descargar el driver desde el sitio de Hasar (sección Descargas → Impresoras de Ticket → Hasar 180) o desde el CD que viene con la impresora.
+1. Descargar el driver desde el sitio del fabricante (OCOM) o usar el que viene con la impresora, el modelo es **OCPP-80A**.
 2. Conectar la impresora por USB y encenderla.
-3. Ejecutar el instalador y seguir los pasos. Windows la reconocerá como impresora genérica o con su nombre propio.
-4. Al terminar, ir a **Panel de control → Dispositivos e impresoras** y verificar que aparece la impresora (nombre similar a "Hasar 180" o "Hasar Ticket 80").
+3. Ejecutar el instalador y seguir los pasos. Windows la reconocerá como impresora con su nombre propio o como genérica.
+4. Al terminar, ir a **Panel de control → Dispositivos e impresoras** y verificar que aparece la impresora.
 5. Hacer clic derecho → **Establecer como impresora predeterminada**.
 
 ---
 
-## 2. Configurar el ancho de papel (80 mm)
+## 2. Configurar el papel (79,5 mm, imprimible 72 mm)
 
-1. En **Dispositivos e impresoras**, clic derecho en la Hasar 180 → **Preferencias de impresión**.
-2. En la pestaña **Papel** (o **Avanzado**), seleccionar tamaño de papel **80 mm × continuo** (puede aparecer como "80mm Roll" o similar).
+Datos de la impresora: **papel de 79,5 mm de ancho; ancho imprimible 72 mm**. El comprobante ya está armado para eso: el contenido ocupa exactamente 72 mm centrados (3,75 mm libres a cada lado) y nada se sale de ese ancho.
+
+1. En **Dispositivos e impresoras**, clic derecho en la OCPP-80A → **Preferencias de impresión**.
+2. En la pestaña **Papel** (o **Avanzado**), elegir un tamaño de **79,5 mm de ancho × longitud continua / automática**. Si el driver ofrece "80 mm" o "80mm Roll", sirve; lo importante es que el ancho imprimible sea de 72 mm y no se reescale (escala **100 %**, sin "ajustar a la página").
 3. Configurar márgenes en **0** por todos lados.
-4. Si el driver no tiene ese tamaño, ir a **Propiedades de la impresora → Avanzado → Papel personalizado** y crear un tamaño de 80 mm de ancho y longitud automática (999 mm o "Automatic").
+4. Si el driver no tiene ese tamaño, ir a **Propiedades de la impresora → Avanzado → Papel personalizado** y crear uno de 79,5 mm de ancho y longitud automática (999 mm o "Automatic").
 5. Guardar los cambios.
 
 ---
 
-## 3. Activar el corte automático
+## 3. Corte parcial
 
-1. En **Preferencias de impresión** de la Hasar 180, buscar la opción **Corte** o **Cutter**.
-2. Seleccionar **Corte total al finalizar** (o "Full cut after job").
-3. Si no aparece esa opción en el driver, puede configurarse directamente en la impresora: consultar el manual de la Hasar 180 para activar el modo de corte automático.
-4. Guardar los cambios y hacer una impresión de prueba desde el Bloc de notas para verificar que corta.
+El corte parcial se **activa desde el driver** (no hace falta tocar la impresora):
+
+1. En **Preferencias de impresión** de la OCPP-80A, buscar la opción **Corte** o **Cutter**.
+2. Seleccionar **Corte parcial** (o "Partial cut") al finalizar el documento.
+3. Guardar los cambios y hacer una impresión de prueba desde el Bloc de notas para verificar que corta.
+
+Con corte parcial el papel queda unido por un puente chico: hay que **arrancar el comprobante** con la mano.
+
+El comprobante deja **18 mm de espacio en blanco al final** para que la cuchilla pase por debajo del texto (el cortador está unos milímetros más abajo que la cabeza de impresión). Si en la prueba el corte pasa por encima de la última línea, hay que aumentar ese espacio; si sobra demasiado papel, reducirlo. Es la constante `ESPACIO_CORTE_MM` al principio de `src/modules/carpa/VenderPage.tsx` (y `.corte` en `comprobante_demo.html`); avisar al desarrollo con el valor que funcione.
 
 ---
 
@@ -63,10 +70,11 @@ El flag `--kiosk-printing` hace que Chrome imprima sin mostrar el diálogo de co
 2. Iniciar sesión con el usuario de la carpa.
 3. Registrar una venta de prueba con un artículo.
 4. Al confirmar, el comprobante debe imprimirse automáticamente sin pedir confirmación.
-5. Verificar que el papel mide 80 mm, el texto está completo y la impresora corta al final.
+5. Verificar que el texto está completo (nada cortado a izquierda ni a derecha), que los importes se leen enteros y que el corte parcial queda **debajo** de la leyenda "factura", sin comerse texto.
+6. Repetir con una venta de prueba con un producto de nombre largo y una cantidad grande.
 
 Si el comprobante no imprime al confirmar la venta, revisar:
-- Que la Hasar 180 está encendida y es la impresora predeterminada.
+- Que la OCPP-80A está encendida y es la impresora predeterminada.
 - Que Chrome se abrió con el acceso directo (no el ícono normal).
 - Que no había otras ventanas de Chrome abiertas al iniciar.
 

@@ -194,12 +194,14 @@ Carpeta `src/modules/carpa/`, con el estilo visual del sistema. Prioridad: compu
 
 ## 8. Comprobante impreso
 
-**Equipo previsto:** comandera térmica Hasar 180 por USB, instalada en Windows con su driver. Modelo y ancho de papel a confirmar.
+**Equipo real:** comandera térmica **OCOM OCPP-80A** por USB, instalada en Windows con su driver. Papel de **79,5 mm**, ancho imprimible **72 mm**, **corte parcial** activado desde el driver. (La Hasar 180 que figuraba antes ya no se usa.)
 
 **Cómo se imprime**
 - Desde el navegador, con HTML y CSS de impresión. Sin comandos directos a la impresora ni programas extra.
 - Usar un `iframe` oculto con solo el comprobante y llamar a `print()`, para no depender de ventanas emergentes.
-- Ancho en una constante: 80 mm por defecto, con opción de 58 mm. Sin márgenes de página, texto negro, sin fondos grises.
+- Medidas en constantes al principio de `VenderPage.tsx`: `PAPEL_MM = 79.5`, `AREA_IMPRIMIBLE_MM = 72` (el contenido va centrado, 3,75 mm de margen a cada lado) y `ESPACIO_CORTE_MM = 18`. Sin márgenes de página, texto negro, sin fondos grises. Se quitó la opción de 58 mm.
+- **Nada puede pasar de 72 mm:** los nombres largos (de producto o del evento) se parten en varias líneas, incluso una palabra sin espacios; si cantidad × precio y subtotal no entran en una línea, el subtotal baja a la línea siguiente alineado a la derecha. Nunca se corta un importe. Los textos cargados por el usuario se escapan (`<`, `>`, `&`).
+- **Espacio en blanco al final** (`ESPACIO_CORTE_MM`, 18 mm): el cortador queda más abajo que la cabeza de impresión; sin ese espacio la cuchilla pasaría por encima de las últimas líneas. Con corte parcial el papel queda unido por un puente chico: hay que arrancarlo. El valor exacto hay que ajustarlo con una impresión real (subirlo si corta texto, bajarlo si sobra papel).
 - Se imprime **después** de que el backend confirma la venta. Si la impresión falla, la venta queda guardada y se puede reimprimir.
 - Opción "Imprimir al confirmar", activada por defecto.
 
@@ -229,7 +231,7 @@ Pago: Efectivo
 
 **Instalación en la computadora de la carpa** (dejarlo escrito en un README corto)
 1. Instalar el driver y dejar la comandera como impresora predeterminada.
-2. Configurar en el driver el ancho de papel y el corte automático.
+2. Configurar en el driver el papel de 79,5 mm, márgenes en 0 y el corte parcial.
 3. Crear un acceso directo de Chrome con `--kiosk-printing` y la dirección del sistema, para imprimir sin la ventana de confirmación. Cerrar Chrome por completo antes de abrirlo así.
 
 ## 9. Fases
@@ -259,7 +261,7 @@ Pago: Efectivo
 - [ ] Cambiar un precio no modifica ventas anteriores ni su reimpresión.
 - [ ] Una importación con una fila inválida no guarda ninguna.
 - [ ] Anular una reposición ya vendida, que dejaría stock negativo, da error.
-- [ ] El comprobante sale completo en 80 mm, con nombres de producto largos y sin cortar importes.
+- [ ] El comprobante sale completo en papel de 79,5 mm (72 mm imprimibles), con nombres de producto largos y sin cortar importes, y el corte parcial no pasa por encima del texto.
 - [ ] Con la impresora apagada, la venta queda guardada y después se puede reimprimir.
 - [ ] El usuario `carpa` no accede a tickets ni SAVEAN, **tampoco pidiéndolos directo a la API**.
 - [ ] Un usuario de SAVEAN no accede a `/api/carpa`.
