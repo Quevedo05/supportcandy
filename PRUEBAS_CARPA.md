@@ -105,6 +105,25 @@ Antes de este cambio, un lock vencido terminaba en `Failed to start server` + `e
 
 **Estado en memoria de `routes/carpa.js`:** revisado completo. A nivel de módulo solo hay `express`, `autenticar`, `pool` y `router`; no hay `Map`, `Set`, caché, contadores ni temporizadores. Todo el estado (eventos, stock, ventas, idempotencia por `clave_cliente`) vive en MySQL, así que no depende de qué instancia atienda cada petición. Único detalle: `POST /ventas` hace `SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED` sobre una conexión del pool y no lo revierte; queda en esa conexión (es por conexión, no se comparte entre instancias) y solo afecta a quien la reutilice después en esa misma instancia. No hay efecto observado.
 
+## Fechas, evento y producto nuevo (2026-12-29)
+
+Todas con el backend en **`TZ=UTC`** (como producción; la PC de desarrollo está en hora argentina y oculta los errores de zona), MySQL 8.0.46 portable.
+
+| # | Prueba | Estado | Detalle |
+|---|---|---|---|
+| F1 | Evento que no empezó: venta → 400 con `El evento empieza el dd/mm/aaaa. Todavía no se pueden registrar ventas`; la carga de stock sí | ✅ PASA | también con fecha manual; en pantalla: aviso exacto y "Confirmar venta" deshabilitado |
+| F2 | Inicio a las 00:00 y fin a las 23:59:59 **de Argentina** | ✅ PASA | `05/01 01:00 UTC` = `04/01 22:00` AR: no empezó; `00:00 AR` (03:00 UTC) sí; fin 06/01 incluye `23:59:59 AR` (02:59:59 UTC del 07/01) |
+| F3 | Mensajes de fecha como `04/01/2027 13:43`, nunca `Mon Jan 04 2027 GMT+0000` | ✅ PASA | además se corrigió que un texto tipo `…GMT+0000` se aceptara como fecha: solo se aceptan `YYYY-MM-DDTHH:mm` (hora argentina) o ISO con `Z`/offset |
+| F4 | "Cargar una venta anterior": campo oculto, `min`/`max` correctos, rechazo de futuras y previas al evento | ✅ PASA | en Chrome real con el navegador en UTC; "Cancelar" descarta la fecha |
+| F5 | Editar el evento activo sin dejar ventas fuera del rango | ✅ PASA | rechazos con fecha legible, ampliar/ajustar al rango permitido, fin < inicio, nombre vacío, fecha inexistente, no admin → 403, venta anulada no cuenta, cerrar sigue funcionando |
+| F6 | Ventas a las 00:30, 02:59, 21:30 y 23:30 de Argentina (servidor en UTC) cuentan en **su** día | ✅ PASA | Resumen (por día y por rango), historial con filtros por día, últimas ventas, comprobante y CSV: 4 en el día, la de 23:59 del día anterior y la de 00:00 del siguiente en el suyo |
+| F7 | Resumen: fecha por defecto con el reloj del navegador a las 22:30 AR (ya es el día siguiente en UTC) | ✅ PASA | antes usaba `toISOString()` (día UTC): proponía "mañana" como fecha final; ahora `2026-12-01` a `2026-12-31` |
+| F8 | Nuevo producto con "Cantidad que llevan ahora": producto + carga inicial en una transacción | ✅ PASA | sin evento y cantidad > 0 → 400 y no se crea nada; cantidad inválida → 400; nombre duplicado → 409 sin movimientos; si la carga falla (trigger de prueba) → 500 y el producto se deshace |
+
+**Convención de fechas:** `carpa_ventas.fecha` y `carpa_movimientos.fecha` guardan la hora de pared argentina; las cargas de stock, mermas y ajustes ya no usan `NOW()` de MySQL (dependía de la zona del servidor de base de datos).
+
+**Observado, sin corregir:** en Resumen, si se cambian "Desde" y "Hasta" muy seguido, no se descartan las respuestas viejas (la última en llegar gana); en la prueba apareció una vez. Se resuelve con "Consultar".
+
 ## Pendiente (necesita la impresora / el puesto real)
 
 - **9. Comprobante en 79,5 mm:** probar en la PC de la carpa con la OCOM OCPP-80A (papel de 79,5 mm, 72 mm imprimibles, corte parcial), ajustando `ESPACIO_CORTE_MM` si el corte pasa por el texto, con productos de nombre largo e importes grandes (ver `README_CARPA_PC.md`).

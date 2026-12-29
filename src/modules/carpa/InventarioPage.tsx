@@ -3,6 +3,7 @@ import { Plus, Upload, Package, RotateCcw, AlertTriangle, Trash2, ChevronDown, X
 import { useAuth } from '../../context/AuthContext';
 import type { CarpaEvento, CarpaProducto, CarpaMovimiento, TipoMovimiento } from './carpa.types';
 import { TIPO_LABEL } from './carpa.types';
+import { fmtDia, fmtFechaHora } from './fechas';
 
 const API = (import.meta.env as Record<string, string>).VITE_API_URL;
 
@@ -131,9 +132,69 @@ function CrearEventoForm({ onCreado }: { onCreado: (ev: CarpaEvento) => void }) 
   );
 }
 
+// ── Editar evento (admin) ─────────────────────────────────────────────────────
+function ModalEditarEvento({ evento, onGuardado, onClose }: { evento: CarpaEvento; onGuardado: () => void; onClose: () => void }) {
+  const [form, setForm] = useState({
+    nombre: evento.nombre,
+    lugar: evento.lugar ?? '',
+    fecha_inicio: evento.fecha_inicio.slice(0, 10),
+    fecha_fin: evento.fecha_fin ? evento.fecha_fin.slice(0, 10) : '',
+  });
+  const [err, setErr] = useState<Record<string, string>>({});
+  const [errGeneral, setErrGeneral] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const errs: Record<string, string> = {};
+    if (!form.nombre.trim()) errs.nombre = 'Requerido';
+    if (!form.fecha_inicio) errs.fecha_inicio = 'Requerida';
+    if (form.fecha_fin && form.fecha_inicio && form.fecha_fin < form.fecha_inicio) errs.fecha_fin = 'No puede ser anterior al inicio';
+    setErr(errs); setErrGeneral('');
+    if (Object.keys(errs).length) return;
+    setSaving(true);
+    try {
+      const r = await fetch(`${API}/carpa/eventos/${evento.id}`, {
+        method: 'PATCH', headers: authHeaders(),
+        body: JSON.stringify({ nombre: form.nombre, lugar: form.lugar, fecha_inicio: form.fecha_inicio, fecha_fin: form.fecha_fin || null }),
+      });
+      const d = await r.json();
+      if (!r.ok) { setErrGeneral(d.error ?? 'No se pudo guardar el evento.'); return; }
+      onGuardado();
+    } finally { setSaving(false); }
+  };
+
+  return (
+    <Modal title="Editar evento" onClose={onClose}>
+      <form onSubmit={submit} noValidate>
+        <LabelInput label="Nombre *" error={err.nombre}>
+          <input className={inputCls(err.nombre)} value={form.nombre} onChange={e => setForm({ ...form, nombre: e.target.value })} />
+        </LabelInput>
+        <LabelInput label="Lugar">
+          <input className={inputCls()} value={form.lugar} onChange={e => setForm({ ...form, lugar: e.target.value })} />
+        </LabelInput>
+        <div className="grid grid-cols-2 gap-4">
+          <LabelInput label="Fecha inicio *" error={err.fecha_inicio}>
+            <input type="date" className={inputCls(err.fecha_inicio)} value={form.fecha_inicio} onChange={e => setForm({ ...form, fecha_inicio: e.target.value })} />
+          </LabelInput>
+          <LabelInput label="Fecha fin" error={err.fecha_fin}>
+            <input type="date" className={inputCls(err.fecha_fin)} value={form.fecha_fin} min={form.fecha_inicio || undefined} onChange={e => setForm({ ...form, fecha_fin: e.target.value })} />
+          </LabelInput>
+        </div>
+        <p className="text-xs text-gray-500 mb-3">El evento empieza a las 00:00 y termina a las 23:59 (hora de Argentina). No se puede dejar ventas ya registradas fuera de estas fechas.</p>
+        {errGeneral && <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mb-3">{errGeneral}</p>}
+        <div className="flex gap-2 justify-end">
+          <button type="button" onClick={onClose} className="px-4 py-2 text-sm border border-gray-300 rounded-lg hover:bg-gray-50">Cancelar</button>
+          <BtnPrimary type="submit" loading={saving}>Guardar</BtnPrimary>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 // ── Modal Nuevo Producto ──────────────────────────────────────────────────────
 function ModalNuevoProducto({ onGuardado, onClose }: { onGuardado: () => void; onClose: () => void }) {
-  const [form, setForm] = useState({ nombre: '', categoria: '', unidad: 'unidad', precio: '', stock_minimo: '0' });
+  const [form, setForm] = useState({ nombre: '', categoria: '', unidad: 'unidad', precio: '', stock_minimo: '0', cantidad_inicial: '' });
   const [err, setErr] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
 
@@ -142,6 +203,7 @@ function ModalNuevoProducto({ onGuardado, onClose }: { onGuardado: () => void; o
     const errs: Record<string, string> = {};
     if (!form.nombre.trim()) errs.nombre = 'Requerido';
     if (parsarPrecioFrontend(form.precio) === null) errs.precio = 'Precio inválido';
+    if (form.cantidad_inicial.trim() !== '' && !/^\d+$/.test(form.cantidad_inicial.trim())) errs.cantidad_inicial = 'Debe ser un número entero de 0 o más';
     setErr(errs);
     if (Object.keys(errs).length) return;
     setSaving(true);
@@ -151,7 +213,7 @@ function ModalNuevoProducto({ onGuardado, onClose }: { onGuardado: () => void; o
         body: JSON.stringify(form),
       });
       const d = await r.json();
-      if (!r.ok) { setErr({ nombre: d.error }); return; }
+      if (!r.ok) { setErr(r.status === 409 ? { nombre: d.error } : { general: d.error }); return; }
       onGuardado();
     } finally { setSaving(false); }
   };
@@ -169,13 +231,18 @@ function ModalNuevoProducto({ onGuardado, onClose }: { onGuardado: () => void; o
           <LabelInput label="Unidad">
             <input className={inputCls()} value={form.unidad} onChange={e => setForm({ ...form, unidad: e.target.value })} />
           </LabelInput>
-          <LabelInput label="Stock mínimo">
+          <LabelInput label="Avisar cuando queden">
             <input type="number" min="0" className={inputCls()} value={form.stock_minimo} onChange={e => setForm({ ...form, stock_minimo: e.target.value })} />
           </LabelInput>
         </div>
+        <LabelInput label="Cantidad que llevan ahora" error={err.cantidad_inicial}>
+          <input type="number" min="0" step="1" className={inputCls(err.cantidad_inicial)} value={form.cantidad_inicial} placeholder="0" onChange={e => setForm({ ...form, cantidad_inicial: e.target.value })} />
+          <p className="text-xs text-gray-500 mt-1">Se registra como carga inicial del evento activo, junto con el producto.</p>
+        </LabelInput>
         <LabelInput label="Precio *" error={err.precio}>
           <input className={inputCls(err.precio)} value={form.precio} onChange={e => setForm({ ...form, precio: e.target.value })} placeholder="8500 / 8.500 / 8.500,50" />
         </LabelInput>
+        {err.general && <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mb-3">{err.general}</p>}
         <div className="flex gap-2 justify-end pt-2">
           <button type="button" onClick={onClose} className="px-4 py-2 text-sm border border-gray-300 rounded-lg hover:bg-gray-50">Cancelar</button>
           <BtnPrimary type="submit" loading={saving}>Guardar</BtnPrimary>
@@ -541,7 +608,7 @@ function Historial({ productos }: { productos: CarpaProducto[] }) {
                   <tr key={m.id} className={m.anulado ? 'opacity-50' : ''}>
                     <td className="px-4 py-3 text-gray-500 whitespace-nowrap">
                       <span className={m.anulado ? 'line-through' : ''}>
-                        {new Date(m.fecha).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' })}
+                        {fmtFechaHora(m.fecha)}
                       </span>
                     </td>
                     <td className="px-4 py-3 font-medium text-gray-800">
@@ -600,7 +667,8 @@ type Modal =
   | 'carga_inicial'
   | 'reposicion'
   | { tipo: 'merma_ajuste'; producto: CarpaProducto }
-  | 'cerrar_evento';
+  | 'cerrar_evento'
+  | 'editar_evento';
 
 export function InventarioPage() {
   const { usuario } = useAuth();
@@ -672,11 +740,19 @@ export function InventarioPage() {
           <span className="text-sm font-semibold text-emerald-800">Evento activo:</span>
           <span className="text-sm text-emerald-700 ml-2">{eventoActivo.nombre}</span>
           {eventoActivo.lugar && <span className="text-sm text-emerald-600 ml-2">· {eventoActivo.lugar}</span>}
+          <span className="text-xs text-emerald-600 ml-2">
+            · {fmtDia(eventoActivo.fecha_inicio)}{eventoActivo.fecha_fin ? ` al ${fmtDia(eventoActivo.fecha_fin)}` : ''}
+          </span>
         </div>
         {esAdmin && (
+          <div className="flex items-center gap-4">
+            <button onClick={() => setModal('editar_evento')} className="text-xs text-emerald-700 hover:text-emerald-900 hover:underline font-medium">
+              Editar evento
+            </button>
           <button onClick={() => setModal('cerrar_evento')} className="text-xs text-red-600 hover:text-red-800 hover:underline font-medium">
             Cerrar evento
           </button>
+          </div>
         )}
       </div>
 
@@ -814,6 +890,11 @@ export function InventarioPage() {
       {modal === 'reposicion' && <ModalLote tipo="reposicion" productos={productos} onGuardado={afterModal} onClose={() => setModal(null)} />}
       {modal !== null && typeof modal === 'object' && modal.tipo === 'merma_ajuste' && (
         <ModalMermaAjuste producto={modal.producto} onGuardado={afterModal} onClose={() => setModal(null)} />
+      )}
+
+      {/* Editar evento */}
+      {modal === 'editar_evento' && (
+        <ModalEditarEvento evento={eventoActivo} onGuardado={afterModal} onClose={() => setModal(null)} />
       )}
 
       {/* Cerrar evento */}

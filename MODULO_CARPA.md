@@ -128,8 +128,11 @@ CREATE TABLE IF NOT EXISTS carpa_movimientos (
 
 **Evento y fechas**
 - Hay como máximo un evento activo y todo se registra en ese. Sin evento activo se consulta, pero no se carga.
-- No hay modo offline. Si se corta internet, anotan en papel y cargan después: la fecha de la venta se puede cambiar, entre el inicio del evento y el momento actual.
-- Mostrar y agrupar por día con hora de Argentina (UTC-3).
+- No hay modo offline. Si se corta internet, anotan en papel y cargan después: la fecha de la venta se puede cambiar, entre el inicio del evento y el momento actual (y sin pasar del fin del evento).
+- **Hora de Argentina en todo.** El evento empieza a las **00:00** y termina a las **23:59:59** de Argentina (no de UTC). Las ventas y los movimientos guardan la **hora de pared argentina** (`YYYY-MM-DD HH:MM:SS`) sin conversión de zona; se muestran tal cual (`04/01/2027 13:43`) y cada una cuenta en su día argentino (Resumen, filtros, historial, CSV y comprobante), aunque el servidor esté en UTC. Los mensajes de fecha salen como `04/01/2027 13:43`.
+- **Evento que todavía no empezó:** no se pueden registrar ventas (`400`, `El evento empieza el 04/01/2027. Todavía no se pueden registrar ventas`; Vender muestra ese aviso y deshabilita "Confirmar venta"). La **carga de stock sí se permite** antes del inicio. Una venta "de ahora" después de la fecha de fin **no** se bloquea (para no frenar la caja); sí se rechaza una venta anterior cargada a mano con fecha posterior al fin.
+- **Venta anterior:** la fecha de la venta está oculta detrás de "Cargar una venta anterior". Al abrirla, el selector no deja elegir fechas futuras ni anteriores al inicio del evento (ni posteriores al fin); el servidor lo vuelve a validar. Una fecha sin zona se interpreta como hora argentina.
+- **Editar el evento activo** (solo `admin`/`dev`, botón "Editar evento" en Inventario): nombre, lugar, fecha de inicio y de fin. No se puede dejar ventas (no anuladas) fuera del rango: si el nuevo inicio es posterior a la primera venta o el nuevo fin anterior a la última, se rechaza con un mensaje que indica la fecha. Renombrar o cerrar el evento nunca se bloquea.
 
 ## 6. API
 
@@ -181,7 +184,7 @@ Carpeta `src/modules/carpa/`, con el estilo visual del sistema. Prioridad: compu
 - Si no hay evento activo y el usuario es `operativo`: muestra un aviso de que no hay evento activo y no puede cargar nada.
 - Si hay evento activo: muestra el nombre del evento en un banner. El `admin` puede cerrarlo desde ese banner (confirmación requerida; al cerrar, `activo = 0`).
 - Tabla: producto, llevado, repuesto, vendido, merma, ajustes, stock actual y precio. Resaltar stock bajo.
-- **Nuevo producto:** nombre, categoría, unidad, precio y stock mínimo.
+- **Nuevo producto:** nombre, categoría, unidad, precio, **"Avisar cuando queden"** (el antiguo stock mínimo) y **"Cantidad que llevan ahora"** (opcional). Si la cantidad es mayor que 0 se registra como carga inicial del evento activo **en la misma transacción** que el producto: o se crean los dos o ninguno (sin evento activo, con cantidad > 0, no se crea nada).
 - **Pegar desde Excel:** filas con esas columnas en ese orden, con vista previa y errores por fila antes de guardar. Aceptar `8500`, `8.500` y `8.500,50`.
 - **Carga inicial:** todos los productos con un campo de cantidad. Se ignoran los vacíos.
 - **Reposición:** igual, mostrando el stock actual y cómo queda. La cantidad se suma. Observación opcional.

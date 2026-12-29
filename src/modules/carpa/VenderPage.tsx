@@ -3,6 +3,7 @@ import { ShoppingCart, Trash2, Plus, Minus, Printer, X, Loader2, Ban } from 'luc
 import { useAuth } from '../../context/AuthContext';
 import type { CarpaProducto, CarpaEvento, CarpaVenta, VentaCompleta, MedioPago } from './carpa.types';
 import { MEDIO_PAGO_LABEL } from './carpa.types';
+import { ahoraAR, fmtDia, fmtFechaHora } from './fechas';
 
 const API = (import.meta.env as Record<string, string>).VITE_API_URL;
 // Comandera OCOM OCPP-80A: papel de 79,5 mm, ancho imprimible 72 mm (centrado: 3,75 mm de cada lado),
@@ -23,13 +24,8 @@ function fmtPrecio(n: number | string) {
   return Number(n).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
-function fmtFechaAR(s: string) {
-  return new Date(s).toLocaleString('es-AR', {
-    timeZone: 'America/Argentina/Buenos_Aires',
-    day: '2-digit', month: '2-digit', year: 'numeric',
-    hour: '2-digit', minute: '2-digit', hour12: false,
-  });
-}
+// Las fechas de ventas ya vienen en hora argentina: se muestran sin convertir zona (04/01/2027 13:43).
+const fmtFechaAR = fmtFechaHora;
 
 // ── Comprobante ───────────────────────────────────────────────────────────────
 
@@ -218,6 +214,7 @@ export function VenderPage() {
   const [carrito, setCarrito] = useState<CartItem[]>([]);
   const [medioPago, setMedioPago] = useState<MedioPago>('efectivo');
   const [fechaPersonalizada, setFechaPersonalizada] = useState('');
+  const [ventaAnterior, setVentaAnterior] = useState(false);
   const claveClienteRef = useRef(crypto.randomUUID());
 
   // UI
@@ -300,18 +297,33 @@ export function VenderPage() {
     [productos, categoriaActiva, busqueda]
   );
 
+  // Fechas del evento (días 'YYYY-MM-DD'; el backend ya las normaliza) y límites para "venta anterior"
+  const inicioEvento = eventoActivo ? eventoActivo.fecha_inicio.slice(0, 10) : '';
+  const finEvento = eventoActivo?.fecha_fin ? eventoActivo.fecha_fin.slice(0, 10) : '';
+  const eventoNoIniciado = !!eventoActivo && ahoraAR().dia < inicioEvento;
+  const limitesFecha = (() => {
+    const a = ahoraAR();
+    const ahoraLocal = `${a.dia}T${a.hora}`;
+    const finLocal = finEvento ? `${finEvento}T23:59` : '';
+    return { min: `${inicioEvento}T00:00`, max: finLocal && finLocal < ahoraLocal ? finLocal : ahoraLocal };
+  })();
+
   // Confirmar venta
   const confirmarVenta = async () => {
-    if (!carrito.length || guardando) return;
-    setGuardando(true);
+    if (!carrito.length || guardando || eventoNoIniciado) return;
     setErrVenta('');
+    if (ventaAnterior && fechaPersonalizada) {
+      if (fechaPersonalizada > limitesFecha.max) { setErrVenta(`La fecha de la venta no puede ser futura ni posterior al fin del evento (máximo ${fmtFechaHora(limitesFecha.max)}).`); return; }
+      if (fechaPersonalizada < limitesFecha.min) { setErrVenta(`La fecha de la venta no puede ser anterior al inicio del evento (${fmtFechaHora(limitesFecha.min)}).`); return; }
+    }
+    setGuardando(true);
     try {
       const r = await fetch(`${API}/carpa/ventas`, {
         method: 'POST', headers: authHeaders(),
         body: JSON.stringify({
           clave_cliente: claveClienteRef.current,
           medio_pago: medioPago,
-          fecha: fechaPersonalizada || null,
+          fecha: (ventaAnterior && fechaPersonalizada) || null,
           items: carrito.map(it => ({ producto_id: it.producto_id, cantidad: it.cantidad })),
         }),
       });
@@ -326,6 +338,7 @@ export function VenderPage() {
       // Reset carrito y generar nueva clave para la próxima venta
       setCarrito([]);
       setFechaPersonalizada('');
+      setVentaAnterior(false);
       claveClienteRef.current = crypto.randomUUID();
       await cargar();
     } finally {
@@ -363,6 +376,11 @@ export function VenderPage() {
 
   return (
     <div>
+      {eventoNoIniciado && (
+        <div role="alert" className="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-900">
+          El evento empieza el {fmtDia(inicioEvento)}. Todavía no se pueden registrar ventas
+        </div>
+      )}
       {/* Contenido principal: catálogo + carrito */}
       <div className="grid grid-cols-1 xl:grid-cols-[1fr_380px] gap-5">
 
@@ -512,15 +530,41 @@ export function VenderPage() {
               ))}
             </div>
 
-            {/* Fecha personalizada (opcional) */}
+            {/* Venta anterior (opcional): la fecha queda oculta salvo que se pida */}
             <div>
-              <label className="block text-xs text-gray-500 mb-1">Fecha (vacío = ahora)</label>
-              <input
-                type="datetime-local"
-                className="w-full px-2 py-1.5 border border-gray-300 rounded-lg text-xs focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                value={fechaPersonalizada}
-                onChange={e => setFechaPersonalizada(e.target.value)}
-              />
+              {!ventaAnterior ? (
+                <button
+                  type="button"
+                  onClick={() => setVentaAnterior(true)}
+                  className="text-xs text-emerald-700 hover:text-emerald-900 hover:underline font-medium"
+                >
+                  Cargar una venta anterior
+                </button>
+              ) : (
+                <div className="rounded-lg border border-gray-200 bg-gray-50 p-2.5">
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-xs text-gray-600 font-medium">Fecha y hora de la venta</label>
+                    <button
+                      type="button"
+                      onClick={() => { setVentaAnterior(false); setFechaPersonalizada(''); setErrVenta(''); }}
+                      className="text-xs text-gray-500 hover:text-gray-700 hover:underline"
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                  <input
+                    type="datetime-local"
+                    min={limitesFecha.min}
+                    max={limitesFecha.max}
+                    className="w-full px-2 py-1.5 border border-gray-300 rounded-lg text-xs focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                    value={fechaPersonalizada}
+                    onChange={e => { setFechaPersonalizada(e.target.value); setErrVenta(''); }}
+                  />
+                  <p className="text-[11px] text-gray-500 mt-1">
+                    Desde {fmtFechaHora(limitesFecha.min)} hasta {fmtFechaHora(limitesFecha.max)} (hora de Argentina). Vacío = ahora.
+                  </p>
+                </div>
+              )}
             </div>
 
             {/* Opción imprimir */}
@@ -546,7 +590,7 @@ export function VenderPage() {
             {/* Botón confirmar */}
             <button
               onClick={confirmarVenta}
-              disabled={!carrito.length || guardando}
+              disabled={!carrito.length || guardando || eventoNoIniciado}
               className="w-full py-3 bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white font-semibold rounded-xl transition flex items-center justify-center gap-2"
             >
               {guardando && <Loader2 size={16} className="animate-spin" />}

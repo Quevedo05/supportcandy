@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { BarChart2, Download, Loader2, TrendingUp, Calendar, ShoppingBag } from 'lucide-react';
 import type { MedioPago } from './carpa.types';
 import { MEDIO_PAGO_LABEL } from './carpa.types';
+import { ahoraAR } from './fechas';
 
 const API = (import.meta.env as Record<string, string>).VITE_API_URL;
 
@@ -80,7 +81,7 @@ function Tabla({ titulo, Icon, headers, totalRow, children }: {
 
 // ── ResumenPage ───────────────────────────────────────────────────────────────
 export function ResumenPage() {
-  const hoy = new Date().toISOString().slice(0, 10);
+  const hoy = ahoraAR().dia;   // día de Argentina (no el UTC de toISOString)
 
   const [desde, setDesde]       = useState(hoy.slice(0, 7) + '-01');
   const [hasta, setHasta]       = useState(hoy);

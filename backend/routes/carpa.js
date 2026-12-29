@@ -41,6 +41,53 @@ function parsearPrecio(raw) {
   return isNaN(num) || num < 0 ? null : Math.round(num * 100) / 100;
 }
 
+// ── Fechas (hora de Argentina) ───────────────────────────────────────────────
+// Convención: carpa_ventas.fecha y carpa_movimientos.fecha guardan la HORA DE PARED de
+// Argentina ('YYYY-MM-DD HH:MM:SS'), sin conversión de zona. Así, comparar dos de esas
+// cadenas con < y > es comparar fechas, y DATE(fecha) es el día argentino. El servidor
+// corre en UTC: nunca usar new Date(...) con fechas de evento ni imprimir un Date en un mensaje.
+const fmtParedAR = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/Argentina/Buenos_Aires', hourCycle: 'h23',
+  year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
+});
+function paredAR(date) {
+  const p = Object.fromEntries(fmtParedAR.formatToParts(date).map(x => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}:${p.second}`;
+}
+const ahoraAR = () => paredAR(new Date());
+
+// 'YYYY-MM-DD' real (rechaza 2027-02-30) → la misma cadena; si no, null
+function ymdValida(v) {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
+  const d = new Date(v + 'T00:00:00Z');
+  return !isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v ? v : null;
+}
+// Fecha de una venta cargada a mano → hora de pared argentina. Sin zona ("2027-01-04T13:43") se
+// toma como hora argentina; con Z u offset se convierte. Devuelve null si no es válida.
+function paredDeEntrada(v) {
+  if (typeof v !== 'string') return null;
+  const m = v.trim().match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?$/);
+  if (m) {
+    if (!ymdValida(m[1]) || +m[2] > 23 || +m[3] > 59 || +(m[4] || 0) > 59) return null;
+    return `${m[1]} ${m[2]}:${m[3]}:${m[4] || '00'}`;
+  }
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/i.test(v.trim())) {
+    const d = new Date(v);
+    return isNaN(d.getTime()) ? null : paredAR(d);
+  }
+  return null;
+}
+// DATE de MySQL llega como Date a medianoche UTC (el pool usa timezone +00:00) → 'YYYY-MM-DD'
+function ymd(v) {
+  if (v === null || v === undefined) return null;
+  return v instanceof Date ? v.toISOString().slice(0, 10) : String(v).slice(0, 10);
+}
+const dmy = (s) => `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)}`;               // 04/01/2027
+const dmyhm = (s) => `${dmy(s)} ${s.slice(11, 16)}`;                                     // 04/01/2027 13:43
+function normEvento(ev) {
+  return ev ? { ...ev, fecha_inicio: ymd(ev.fecha_inicio), fecha_fin: ymd(ev.fecha_fin) } : ev;
+}
+
 // ── Fase 2 — health check ─────────────────────────────────────────────────────
 router.get('/ping', autenticar, soloCarpa, (_req, res) => {
   res.json({ ok: true, modulo: 'carpa' });
@@ -52,7 +99,7 @@ router.get('/ping', autenticar, soloCarpa, (_req, res) => {
 router.get('/eventos', autenticar, soloCarpa, async (_req, res) => {
   try {
     const [rows] = await pool.query('SELECT * FROM carpa_eventos ORDER BY id DESC');
-    res.json({ eventos: rows });
+    res.json({ eventos: rows.map(normEvento) });
   } catch (err) {
     console.error('[GET /carpa/eventos]', err);
     res.status(500).json({ error: 'Error interno del servidor' });
@@ -64,13 +111,17 @@ router.post('/eventos', autenticar, soloCarpa, soloAdminCarpa, async (req, res) 
     const { nombre, lugar, fecha_inicio, fecha_fin } = req.body;
     if (!nombre?.trim()) return res.status(400).json({ error: 'El nombre es requerido.' });
     if (!fecha_inicio) return res.status(400).json({ error: 'La fecha de inicio es requerida.' });
+    if (!ymdValida(fecha_inicio)) return res.status(400).json({ error: 'La fecha de inicio no es válida.' });
+    if (fecha_fin && !ymdValida(fecha_fin)) return res.status(400).json({ error: 'La fecha de fin no es válida.' });
+    if (fecha_fin && fecha_fin < fecha_inicio)
+      return res.status(400).json({ error: 'La fecha de fin no puede ser anterior a la de inicio.' });
 
     const [result] = await pool.query(
       'INSERT INTO carpa_eventos (nombre, lugar, fecha_inicio, fecha_fin, activo) VALUES (?, ?, ?, ?, 1)',
       [nombre.trim(), lugar?.trim() || null, fecha_inicio, fecha_fin || null]
     );
     const [[evento]] = await pool.query('SELECT * FROM carpa_eventos WHERE id = ?', [result.insertId]);
-    res.status(201).json({ evento });
+    res.status(201).json({ evento: normEvento(evento) });
   } catch (err) {
     console.error('[POST /carpa/eventos]', err);
     res.status(500).json({ error: 'Error interno del servidor' });
@@ -83,19 +134,49 @@ router.patch('/eventos/:id', autenticar, soloCarpa, soloAdminCarpa, async (req, 
     const [[ev]] = await pool.query('SELECT * FROM carpa_eventos WHERE id = ?', [id]);
     if (!ev) return res.status(404).json({ error: 'Evento no encontrado.' });
 
+    const evN = normEvento(ev);
     const { nombre, lugar, fecha_inicio, fecha_fin, activo } = req.body;
+
+    const nombreNuevo = nombre !== undefined ? String(nombre).trim() : evN.nombre;
+    if (!nombreNuevo) return res.status(400).json({ error: 'El nombre es requerido.' });
+
+    const ini = fecha_inicio !== undefined ? fecha_inicio : evN.fecha_inicio;
+    const fin = fecha_fin !== undefined ? (fecha_fin || null) : evN.fecha_fin;
+    if (!ymdValida(ini)) return res.status(400).json({ error: 'La fecha de inicio no es válida.' });
+    if (fin && !ymdValida(fin)) return res.status(400).json({ error: 'La fecha de fin no es válida.' });
+    if (fin && fin < ini) return res.status(400).json({ error: 'La fecha de fin no puede ser anterior a la de inicio.' });
+
+    // Las ventas existentes (no anuladas) no pueden quedar fuera del rango [inicio 00:00, fin 23:59:59] argentino.
+    // Solo se controla si realmente cambia una fecha: renombrar o cerrar el evento nunca se bloquea.
+    if (ini !== evN.fecha_inicio || fin !== evN.fecha_fin) {
+      const [[rng]] = await pool.query(
+        `SELECT DATE_FORMAT(MIN(fecha), '%Y-%m-%d %H:%i:%s') AS primera, DATE_FORMAT(MAX(fecha), '%Y-%m-%d %H:%i:%s') AS ultima
+           FROM carpa_ventas WHERE evento_id = ? AND anulada = 0`, [id]);
+      if (ini !== evN.fecha_inicio && rng.primera && rng.primera < `${ini} 00:00:00`)
+        return res.status(400).json({
+          error: `No se puede empezar el ${dmy(ini)}: hay ventas desde el ${dmyhm(rng.primera)}. Elegí el ${dmy(rng.primera)} o una fecha anterior.`,
+          codigo: 'VENTAS_FUERA_DE_RANGO',
+        });
+      if (fin !== evN.fecha_fin && fin && rng.ultima && rng.ultima > `${fin} 23:59:59`)
+        return res.status(400).json({
+          error: `No se puede terminar el ${dmy(fin)}: hay ventas hasta el ${dmyhm(rng.ultima)}. Elegí el ${dmy(rng.ultima)} o una fecha posterior.`,
+          codigo: 'VENTAS_FUERA_DE_RANGO',
+        });
+    }
+
     await pool.query(
       'UPDATE carpa_eventos SET nombre=?, lugar=?, fecha_inicio=?, fecha_fin=?, activo=? WHERE id=?',
       [
-        nombre?.trim() ?? ev.nombre,
-        lugar !== undefined ? (lugar?.trim() || null) : ev.lugar,
-        fecha_inicio ?? ev.fecha_inicio,
-        fecha_fin !== undefined ? (fecha_fin || null) : ev.fecha_fin,
+        nombreNuevo,
+        lugar !== undefined ? (String(lugar ?? '').trim() || null) : ev.lugar,
+        ini,
+        fin,
         activo !== undefined ? (activo ? 1 : 0) : ev.activo,
         id,
       ]
     );
-    const [[updated]] = await pool.query('SELECT * FROM carpa_eventos WHERE id = ?', [id]);
+    const [[updated0]] = await pool.query('SELECT * FROM carpa_eventos WHERE id = ?', [id]);
+    const updated = normEvento(updated0);
     res.json({ evento: updated });
   } catch (err) {
     console.error('[PATCH /carpa/eventos/:id]', err);
@@ -134,17 +215,46 @@ router.get('/productos', autenticar, soloCarpa, async (_req, res) => {
 
 router.post('/productos', autenticar, soloCarpa, async (req, res) => {
   try {
-    const { nombre, categoria, unidad, precio, stock_minimo } = req.body;
+    const { nombre, categoria, unidad, precio, stock_minimo, cantidad_inicial } = req.body;
     if (!nombre?.trim()) return res.status(400).json({ error: 'El nombre es requerido.' });
     const precioNum = parsearPrecio(precio?.toString());
     if (precioNum === null) return res.status(400).json({ error: 'El precio debe ser un número positivo.' });
 
-    const [result] = await pool.query(
-      'INSERT INTO carpa_productos (nombre, categoria, unidad, precio, stock_minimo) VALUES (?, ?, ?, ?, ?)',
-      [nombre.trim(), categoria?.trim() || null, unidad?.trim() || 'unidad', precioNum, parseInt(stock_minimo) || 0]
-    );
-    const [[producto]] = await pool.query('SELECT * FROM carpa_productos WHERE id = ?', [result.insertId]);
-    res.status(201).json({ producto });
+    // "Cantidad que llevan ahora" (opcional): se registra como carga inicial del evento activo,
+    // en la MISMA transacción que el producto (o se crean los dos, o ninguno).
+    const vacia = cantidad_inicial === undefined || cantidad_inicial === null || String(cantidad_inicial).trim() === '';
+    const cant = vacia ? 0 : Number(cantidad_inicial);
+    if (!Number.isInteger(cant) || cant < 0 || cant > 2147483647)
+      return res.status(400).json({ error: 'La cantidad que llevan ahora debe ser un número entero de 0 o más.' });
+    let eventoId = null;
+    if (cant > 0) {
+      const [[ev]] = await pool.query('SELECT id FROM carpa_eventos WHERE activo = 1 LIMIT 1');
+      if (!ev) return res.status(400).json({ error: 'No hay evento activo: no se puede cargar stock. Creá el evento primero o dejá la cantidad en 0.' });
+      eventoId = ev.id;
+    }
+
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      const [result] = await conn.query(
+        'INSERT INTO carpa_productos (nombre, categoria, unidad, precio, stock_minimo) VALUES (?, ?, ?, ?, ?)',
+        [nombre.trim(), categoria?.trim() || null, unidad?.trim() || 'unidad', precioNum, parseInt(stock_minimo) || 0]
+      );
+      if (cant > 0) {
+        await conn.query(
+          'INSERT INTO carpa_movimientos (evento_id, producto_id, tipo, cantidad, observacion, usuario_id, fecha) VALUES (?,?,?,?,?,?,?)',
+          [eventoId, result.insertId, 'carga_inicial', cant, null, req.usuario.usuarioId, ahoraAR()]
+        );
+      }
+      await conn.commit();
+      const [[producto]] = await pool.query('SELECT * FROM carpa_productos WHERE id = ?', [result.insertId]);
+      res.status(201).json({ producto, cargados: cant });
+    } catch (err) {
+      await conn.rollback();
+      throw err;
+    } finally {
+      conn.release();
+    }
   } catch (err) {
     if (err.code === 'ER_DUP_ENTRY') return res.status(409).json({ error: 'Ya existe un producto con ese nombre.' });
     console.error('[POST /carpa/productos]', err);
@@ -324,8 +434,8 @@ router.post('/movimientos', autenticar, soloCarpa, async (req, res) => {
       }
 
       await conn.query(
-        'INSERT INTO carpa_movimientos (evento_id, producto_id, tipo, cantidad, observacion, usuario_id, fecha) VALUES (?,?,?,?,?,?,NOW())',
-        [ev.id, producto_id, tipo, cantFinal, observacion.trim(), req.usuario.usuarioId]
+        'INSERT INTO carpa_movimientos (evento_id, producto_id, tipo, cantidad, observacion, usuario_id, fecha) VALUES (?,?,?,?,?,?,?)',
+        [ev.id, producto_id, tipo, cantFinal, observacion.trim(), req.usuario.usuarioId, ahoraAR()]
       );
       await conn.commit();
       res.status(201).json({ ok: true });
@@ -366,8 +476,8 @@ router.post('/movimientos/lote', autenticar, soloCarpa, async (req, res) => {
           return res.status(400).json({ error: `Producto id ${item.producto_id} no encontrado.` });
         }
         await conn.query(
-          'INSERT INTO carpa_movimientos (evento_id, producto_id, tipo, cantidad, observacion, usuario_id, fecha) VALUES (?,?,?,?,?,?,NOW())',
-          [ev.id, item.producto_id, tipo, cant, observacion?.trim() || null, req.usuario.usuarioId]
+          'INSERT INTO carpa_movimientos (evento_id, producto_id, tipo, cantidad, observacion, usuario_id, fecha) VALUES (?,?,?,?,?,?,?)',
+          [ev.id, item.producto_id, tipo, cant, observacion?.trim() || null, req.usuario.usuarioId, ahoraAR()]
         );
       }
       await conn.commit();
@@ -450,7 +560,7 @@ async function buildVentaResponse(ventaId) {
   );
   return {
     venta: { ...venta, total: Number(venta.total), anulada: Number(venta.anulada) },
-    evento,
+    evento: normEvento(evento),
     items: movs.map(m => {
       const cant = Math.abs(Number(m.cantidad));
       const pu   = Number(m.precio_unitario);
@@ -507,8 +617,9 @@ router.get('/ventas/:id', autenticar, soloCarpa, async (req, res) => {
 // POST /ventas — registrar venta
 router.post('/ventas', autenticar, soloCarpa, async (req, res) => {
   try {
-    const [[ev]] = await pool.query('SELECT * FROM carpa_eventos WHERE activo = 1 LIMIT 1');
-    if (!ev) return res.status(400).json({ error: 'No hay evento activo.' });
+    const [[evRaw]] = await pool.query('SELECT * FROM carpa_eventos WHERE activo = 1 LIMIT 1');
+    if (!evRaw) return res.status(400).json({ error: 'No hay evento activo.' });
+    const ev = normEvento(evRaw);
 
     const { clave_cliente, medio_pago, fecha, items } = req.body;
 
@@ -528,19 +639,29 @@ router.post('/ventas', autenticar, soloCarpa, async (req, res) => {
     const [[existente]] = await pool.query('SELECT id FROM carpa_ventas WHERE clave_cliente = ?', [clave_cliente]);
     if (existente) return res.json(await buildVentaResponse(existente.id));
 
-    // Fecha: validar entre inicio del evento y ahora
+    // Fecha de la venta, en hora de pared argentina. El evento empieza a las 00:00 y termina a las
+    // 23:59:59 de Argentina (no de UTC).
+    const ahora = ahoraAR();
+    const inicioEvento = `${ev.fecha_inicio} 00:00:00`;
+    if (ahora < inicioEvento)
+      return res.status(400).json({
+        error: `El evento empieza el ${dmy(ev.fecha_inicio)}. Todavía no se pueden registrar ventas`,
+        codigo: 'EVENTO_NO_INICIADO',
+      });
+
     let fechaVenta;
     if (fecha) {
-      const f = new Date(fecha);
-      const inicio = new Date(ev.fecha_inicio);
-      const ahora = new Date();
-      if (isNaN(f.getTime()) || f < inicio || f > ahora)
-        return res.status(400).json({ error: `La fecha debe estar entre ${ev.fecha_inicio} y el momento actual.` });
-      fechaVenta = f.toISOString().slice(0, 19).replace('T', ' ');
+      const w = paredDeEntrada(fecha);
+      if (!w) return res.status(400).json({ error: 'La fecha de la venta no es válida.' });
+      if (w > ahora)
+        return res.status(400).json({ error: `La fecha de la venta no puede ser futura. Ahora son las ${dmyhm(ahora)}.` });
+      if (w < inicioEvento)
+        return res.status(400).json({ error: `La fecha de la venta no puede ser anterior al inicio del evento (${dmyhm(inicioEvento)}).` });
+      if (ev.fecha_fin && w > `${ev.fecha_fin} 23:59:59`)
+        return res.status(400).json({ error: `La fecha de la venta no puede ser posterior al fin del evento (${dmy(ev.fecha_fin)}).` });
+      fechaVenta = w;
     } else {
-      // Usar hora de Argentina (UTC-3)
-      const ar = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Argentina/Buenos_Aires' }));
-      fechaVenta = `${ar.getFullYear()}-${String(ar.getMonth()+1).padStart(2,'0')}-${String(ar.getDate()).padStart(2,'0')} ${String(ar.getHours()).padStart(2,'0')}:${String(ar.getMinutes()).padStart(2,'0')}:${String(ar.getSeconds()).padStart(2,'0')}`;
+      fechaVenta = ahora;
     }
 
     // Ordenar por producto_id para evitar deadlocks entre transacciones concurrentes
