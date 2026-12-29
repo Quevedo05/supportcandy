@@ -3,7 +3,7 @@
 Rama a mergear: `feature/carpa` → `main`
 Servidor: `marodriguez@ejecutivo.sanjuan.gob`
 Directorio del sistema: `/var/www/sistema`
-Procesos PM2: `supportcandy-api` (API, cluster) y `sistema` (vite preview, puerto 3000; ver 1.7 si realmente sirve el frontend)
+Backend: `supportcandy-api` en PM2 (cluster, puerto 4000). **Frontend: lo sirve Apache** (vhost `*:3000`, `sites-enabled/sistema.conf`) directamente desde `dist/`. No hay nginx; el HTTPS no termina en este servidor (nada escucha en el 443). El proceso PM2 `sistema` (vite preview) no tiene el puerto 3000 y **no se reinicia** en este deploy; **tampoco se reinicia Apache**.
 
 > **Hacer este deploy fuera del horario de uso.** Durante el `npm run build` (paso 3.4) la web puede fallar o verse en blanco: Vite vacía `dist/` al empezar y recién lo completa al terminar (1–2 minutos o más en el servidor). Además el reinicio del backend (3.5) puede cortar la API unos segundos (menos con `pm2 reload`).
 
@@ -133,31 +133,39 @@ Esperado:
 - Si falta `VITE_API_URL` en los 4 archivos, el build no sabe a dónde apuntar: **no continuar**.
 Anotar el resultado; si algo no coincide, resolverlo **antes** del pull.
 
-### 1.7 ¿Quién sirve el frontend: nginx directo desde `dist/` o el proceso `sistema` (vite preview, puerto 3000)? (solo lectura)
-Del resultado depende **qué hay que reiniciar después del build** (paso 3.4/3.5). No cambia nada: son solo lecturas.
+### 1.7 Cómo se sirve el frontend (solo lectura; estado verificado en producción el 2026-12-29)
+Quién sirve qué, para saber **qué NO hay que tocar** y contra qué comparar después del build:
 
+| Puerto | Lo atiende | Qué es |
+|---|---|---|
+| 80 y **3000** | **Apache** (el vhost `*:3000` es `sistema.agenciacalidadsanjuan.com.ar`, en `sites-enabled/sistema.conf`) | el frontend (`dist/`) |
+| 4000 | PM2 → `supportcandy-api` | la API |
+| 443 | nadie | el HTTPS termina fuera de este servidor |
+
+Como Apache lee `dist/` del disco, **después del build no hay nada que reiniciar para el frontend**: ni Apache ni el proceso `sistema`. Lo único que hay que asegurar es que `www-data` pueda leer los archivos nuevos (3.4.1). El único reinicio del deploy es el del backend (3.5).
+
+Antes de empezar, confirmar que sigue así (no cambia nada):
 ```bash
-# a) Qué dice nginx para este dominio (imprime la config activa; se filtra solo lo que importa)
-sudo nginx -T 2>/dev/null | grep -n -E "server_name|^\s*root |^\s*alias |proxy_pass|try_files|location "
-
-# b) Qué procesos escuchan: 3000 = vite preview ("sistema"), 4000 = API
+# a) Quién escucha en cada puerto
+sudo ss -ltnp | grep -E ":(80|443|3000|4000)\b"
+# esperado: 80 y 3000 → apache2/httpd; 4000 → node (PM2); 443 → sin filas
 sudo pm2 status
-sudo ss -ltnp | grep -E ":(3000|4000)\b"
+# esperado: supportcandy-api online (cluster, 4 instancias); el proceso "sistema" no debe tener el 3000
 
-# c) Comparar qué index.html entrega cada camino (el nombre del bundle lleva hash)
-ls -la /var/www/sistema/dist/index.html
-curl -s https://sistema.agenciacalidadsanjuan.com.ar/ | grep -o 'assets/index-[^"]*\.js' | head -1     # por nginx
-curl -s http://127.0.0.1:3000/                       | grep -o 'assets/index-[^"]*\.js' | head -1     # directo al proceso "sistema"
-grep -o 'assets/index-[^"]*\.js' /var/www/sistema/dist/index.html | head -1                           # lo que hay en disco
+# b) Qué vhost atiende el dominio y de dónde sirve
+sudo apache2ctl -S 2>&1 | grep -n -E ":80|:3000|sistema"
+sudo grep -n -i -E "ServerName|DocumentRoot|ProxyPass|<Directory|Require|RewriteRule|FallbackResource" /etc/apache2/sites-enabled/sistema.conf
+# esperado: DocumentRoot /var/www/sistema/dist (si en cambio hay ProxyPass hacia otro puerto, detenerse y revisar)
+
+# c) El mismo bundle por los tres caminos (el nombre lleva un hash)
+BUNDLE='assets/index-[^"]*\.js'
+echo "internet:   $(curl -s https://sistema.agenciacalidadsanjuan.com.ar/ | grep -o "$BUNDLE" | head -1)"
+echo "puerto 3000: $(curl -s -H 'Host: sistema.agenciacalidadsanjuan.com.ar' http://127.0.0.1:3000/ | grep -o "$BUNDLE" | head -1)"
+echo "disco:      $(grep -o "$BUNDLE" /var/www/sistema/dist/index.html | head -1)"
 ```
-Cómo leerlo:
-- En el bloque `server` del dominio, `root /var/www/sistema/dist;` + `try_files ... /index.html` y **sin** `proxy_pass` hacia el 3000 → **nginx sirve `dist/` directo**. El proceso `sistema` puede estar corriendo pero no interviene: después del build no hay que reiniciar nada del frontend.
-- `location / { proxy_pass http://127.0.0.1:3000; }` (o `localhost:3000`) → **el frontend pasa por el proceso `sistema`**. Después del build, además del backend hay que confirmar que ese proceso entrega el `index.html` nuevo (comparar las tres líneas de la parte c: deben ser iguales). Si no coinciden: `sudo pm2 restart sistema` (no `supportcandy-api`).
-- Las rutas `/api` deben ir por `proxy_pass` al puerto 4000 (API); eso es independiente de lo anterior.
-- Si la parte c) da tres nombres de bundle distintos antes del deploy, anotarlo: es el estado normal de partida que se va a comparar después.
-- Si `sudo nginx -T` no existe o falla, pedir la config a quien administra el servidor; no suponer.
+Esperado **antes** del deploy: los tres iguales (el 2026-12-29 era `index-Bk9lx6nX.js`). Anotarlo: es el punto de partida contra el que se compara después. Si ya difieren antes de empezar, resolverlo antes de seguir.
 
-Anotar cuál de los dos casos es y cuántas instancias figuran para `supportcandy-api` en `pm2 status` (`ecosystem.config.js` dice `instances: 'max'`, o sea una por núcleo; en producción se esperan 4) y que el modo sea `cluster`.
+Anotar también cuántas instancias figuran para `supportcandy-api` en `pm2 status` (`ecosystem.config.js` dice `instances: 'max'`, una por núcleo; en producción se esperan 4) y que el modo sea `cluster`.
 
 ---
 
@@ -245,6 +253,35 @@ Tarda 1–2 minutos y debe terminar sin errores. Debe haber **1 o más** archivo
 sudo rm -rf /var/www/sistema/dist
 sudo cp -r /var/backups/dist_previo_carpa_<TIMESTAMP> /var/www/sistema/dist
 ```
+Después de restaurar, repetir el control de permisos de 3.4.1.
+
+### 3.4.1 `dist/` legible por Apache y bundle servido (solo lectura, salvo el `chmod` si el control lo pide)
+Apache corre como `www-data`. Si los archivos de `dist/` (o alguna carpeta del camino) no se pueden leer con ese usuario, la web da 403 o se ve rota aunque el build haya salido bien.
+```bash
+cd /var/www/sistema
+# 1) Archivos sin lectura para "otros" o carpetas sin lectura/entrada para "otros": debe salir VACÍO
+sudo find dist \( -type f ! -perm -o=r \) -o \( -type d ! -perm -o=rx \)
+# 2) Las carpetas del camino hasta dist/ deben permitir entrar (x) a "otros"
+namei -l /var/www/sistema/dist/index.html
+# 3) Prueba directa con el usuario de Apache: debe imprimir OK y dos números iguales
+sudo -u www-data test -r dist/index.html && echo OK
+sudo -u www-data sh -c 'find dist -type f | wc -l'; sudo sh -c 'find dist -type f | wc -l'
+```
+Si el paso 1 lista algo, corregir **solo `dist/`**:
+```bash
+sudo chmod -R a+rX /var/www/sistema/dist
+```
+(`a+rX` da lectura a todos y entrada a las carpetas; no vuelve ejecutables los archivos.) Si el problema está en una carpeta del camino (paso 2), no tocarla: avisar a quien administra el servidor. El build corrido con `sudo` puede dejar permisos restrictivos si la `umask` de root es `077`; por eso este control.
+
+Luego comprobar que **internet y disco muestran el mismo bundle nuevo** (sin reiniciar Apache):
+```bash
+BUNDLE='assets/index-[^"]*\.js'
+echo "internet:   $(curl -s https://sistema.agenciacalidadsanjuan.com.ar/ | grep -o "$BUNDLE" | head -1)"
+echo "puerto 3000: $(curl -s -H 'Host: sistema.agenciacalidadsanjuan.com.ar' http://127.0.0.1:3000/ | grep -o "$BUNDLE" | head -1)"
+echo "disco:      $(grep -o "$BUNDLE" /var/www/sistema/dist/index.html | head -1)"
+curl -s -o /dev/null -w "%{http_code}\n" "https://sistema.agenciacalidadsanjuan.com.ar/$(grep -o "$BUNDLE" /var/www/sistema/dist/index.html | head -1)"   # debe dar 200
+```
+Esperado: las tres líneas iguales y **distintas** del bundle anotado en 1.7 (`index-Bk9lx6nX.js` el 2026-12-29), y el último `curl` con `200`. Si "internet" sigue mostrando el bundle viejo, esperar un minuto y repetir (puede haber caché intermedia fuera de este servidor); si persiste, **no reiniciar Apache**: avisar a quien administra el servidor.
 
 ### 3.5 Reiniciar el backend
 Producción corre `supportcandy-api` en **modo cluster, una instancia por núcleo (4)**. Con `restart` PM2 baja y levanta las 4 a la vez, y las 4 corren `runMigrations()` al mismo tiempo; con `reload` las recicla **de a una** (la nueva tiene que quedar escuchando antes de bajar la vieja), así que casi no hay corte de la API y solo la primera instancia nueva crea las tablas de carpa.
@@ -261,7 +298,7 @@ sudo pm2 logs supportcandy-api --lines 80 --nostream | grep -i -E "carpa|Server 
 - Con `reload` conviven unos segundos instancias viejas y nuevas. No hay problema: este deploy solo **agrega** tablas (`CREATE TABLE IF NOT EXISTS`) y rutas `/api/carpa/*`; el código viejo ignora las tablas. Lo único visible: una petición a `/api/carpa/...` que caiga en una instancia vieja devuelve 404 durante esos segundos.
 - Las instancias se coordinan con un candado de MySQL (`GET_LOCK('migraciones:<base>', 120 s)` en `backend/server.js`), así que aunque arranquen varias a la vez (un `restart`, un crash en cadena) las migraciones se ejecutan de a una. Sin ese candado, arrancar 4 instancias a la vez sobre una base sin tablas de carpa produjo `Deadlock found when trying to get lock` e instancias caídas con `exit(1)` en 5 de 5 pruebas.
 - **No se probó con PM2 real** (en la máquina de desarrollo no está instalado): lo que se verificó es el arranque simultáneo de 4 procesos Node con el mismo `server.js`. Si el `reload` no sale como se espera, `sudo pm2 restart supportcandy-api` también es válido y, con el candado, seguro.
-- Si el frontend pasa por el proceso `sistema` (resultado de 1.7) y el índice nuevo no se ve, ese proceso es otro: `sudo pm2 restart sistema`.
+- El backend es lo único que se reinicia. El frontend lo sirve Apache desde `dist/` (ver 1.7): **no reiniciar Apache ni el proceso `sistema`**.
 
 **Si el candado vence (120 s sin conseguirlo).** Quiere decir que algo lo tiene tomado: una migración colgada en otra instancia o una sesión de MySQL abierta a mano. El código no arranca en silencio ni reintenta en bucle; según el estado de la base:
 - **Las 4 tablas `carpa_*` ya existen** (otra instancia las creó): la instancia **arranca igual pero avisa** con `✗ [MIGRACIONES] No se obtuvo el lock ... lo tiene la conexión MySQL #N` y `⚠ [MIGRACIONES] ESTA INSTANCIA ARRANCA SIN HABER MIGRADO`, y `/api/health` pasa a devolver `"migraciones":"omitidas"` (con `"status":"ok"`). Esa instancia no verificó el resto del esquema: buscar quién tiene el lock y reiniciarla cuando se libere.
@@ -334,6 +371,7 @@ cd /var/www/sistema
 sudo npm run build
 ```
 Alternativa rápida si el build falla: `sudo rm -rf dist && sudo cp -r /var/backups/dist_previo_carpa_<TIMESTAMP> dist`.
+En cualquiera de los dos casos, repetir el control de permisos y de bundle de **3.4.1** (el bundle debe volver a coincidir con el anotado en 1.7). No se reinicia Apache.
 
 ### 5.3 Reiniciar
 Para volver atrás conviene `restart` (todas las instancias pasan a la versión anterior al mismo tiempo y no conviven dos versiones):
