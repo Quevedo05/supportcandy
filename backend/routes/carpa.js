@@ -672,8 +672,84 @@ router.post('/ventas/:id/anular', autenticar, soloCarpa, async (req, res) => {
 });
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// RESUMEN (stub — Fase 5)
+// RESUMEN
 // ═══════════════════════════════════════════════════════════════════════════════
-router.get('/resumen', autenticar, soloCarpa, (_req, res) => res.json({ resumen: null }));
+router.get('/resumen', autenticar, soloCarpa, async (req, res) => {
+  try {
+    const [[ev]] = await pool.query('SELECT id FROM carpa_eventos WHERE activo = 1 LIMIT 1');
+    if (!ev) return res.json({ resumen: null });
+
+    const { fecha_desde, fecha_hasta } = req.query;
+
+    const filters = ['v.evento_id = ?', 'v.anulada = 0'];
+    const params  = [ev.id];
+    if (fecha_desde) { filters.push('DATE(v.fecha) >= ?'); params.push(fecha_desde); }
+    if (fecha_hasta) { filters.push('DATE(v.fecha) <= ?'); params.push(fecha_hasta); }
+    const where = filters.join(' AND ');
+
+    const [[{ total_general, total_ventas }]] = await pool.query(
+      `SELECT COALESCE(SUM(v.total), 0) AS total_general, COUNT(*) AS total_ventas
+       FROM carpa_ventas v WHERE ${where}`, params
+    );
+
+    const [por_dia] = await pool.query(
+      `SELECT DATE(v.fecha) AS fecha,
+         COALESCE(SUM(v.total), 0) AS total,
+         COUNT(*) AS ventas
+       FROM carpa_ventas v WHERE ${where}
+       GROUP BY DATE(v.fecha) ORDER BY fecha`, params
+    );
+
+    // Total por producto usando precio_unitario histórico del movimiento
+    const [por_producto] = await pool.query(
+      `SELECT m.producto_id, p.nombre,
+         COALESCE(SUM(ABS(m.cantidad)), 0) AS cantidad,
+         COALESCE(SUM(ABS(m.cantidad) * m.precio_unitario), 0) AS total
+       FROM carpa_ventas v
+       JOIN carpa_movimientos m ON m.venta_id = v.id AND m.tipo = 'venta' AND m.anulado = 0
+       JOIN carpa_productos p ON p.id = m.producto_id
+       WHERE ${where}
+       GROUP BY m.producto_id, p.nombre ORDER BY total DESC`, params
+    );
+
+    const [por_medio_pago] = await pool.query(
+      `SELECT v.medio_pago,
+         COALESCE(SUM(v.total), 0) AS total,
+         COUNT(*) AS ventas
+       FROM carpa_ventas v WHERE ${where}
+       GROUP BY v.medio_pago ORDER BY total DESC`, params
+    );
+
+    // DATE() en mysql2 puede devolver un objeto Date o un string según la config
+    const toDateStr = (v) => v instanceof Date ? v.toISOString().slice(0, 10) : String(v).slice(0, 10);
+
+    res.json({
+      periodo: { desde: fecha_desde || null, hasta: fecha_hasta || null },
+      resumen: {
+        total_general: Number(total_general),
+        total_ventas:  Number(total_ventas),
+        por_dia: por_dia.map(d => ({
+          fecha:  toDateStr(d.fecha),
+          total:  Number(d.total),
+          ventas: Number(d.ventas),
+        })),
+        por_producto: por_producto.map(p => ({
+          producto_id: Number(p.producto_id),
+          nombre:      p.nombre,
+          cantidad:    Number(p.cantidad),
+          total:       Number(p.total),
+        })),
+        por_medio_pago: por_medio_pago.map(m => ({
+          medio_pago: m.medio_pago,
+          total:      Number(m.total),
+          ventas:     Number(m.ventas),
+        })),
+      },
+    });
+  } catch (err) {
+    console.error('[GET /carpa/resumen]', err);
+    res.status(500).json({ error: 'Error interno del servidor' });
+  }
+});
 
 module.exports = router;
