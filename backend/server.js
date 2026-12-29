@@ -358,17 +358,17 @@ async function runMigrations() {
   await pool.query(`
     CREATE TABLE IF NOT EXISTS carpa_ventas (
       id               INT AUTO_INCREMENT PRIMARY KEY,
-      clave_cliente    CHAR(36)     NOT NULL UNIQUE,
-      evento_id        INT          NOT NULL,
+      clave_cliente    CHAR(36)      NOT NULL UNIQUE,
+      evento_id        INT           NOT NULL,
       total            DECIMAL(12,2) NOT NULL,
       medio_pago       ENUM('efectivo','transferencia_qr','debito','credito') NOT NULL,
-      usuario_id       INT          NOT NULL,
-      fecha            DATETIME     NOT NULL,
-      creado_en        DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      anulada          TINYINT(1)   NOT NULL DEFAULT 0,
-      anulada_por      INT          NULL,
-      anulada_en       DATETIME     NULL,
-      motivo_anulacion VARCHAR(255) NULL,
+      usuario_id       VARCHAR(36)   NOT NULL,
+      fecha            DATETIME      NOT NULL,
+      creado_en        DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      anulada          TINYINT(1)    NOT NULL DEFAULT 0,
+      anulada_por      VARCHAR(36)   NULL,
+      anulada_en       DATETIME      NULL,
+      motivo_anulacion VARCHAR(255)  NULL,
       FOREIGN KEY (evento_id) REFERENCES carpa_eventos(id),
       INDEX idx_cv_evento_fecha (evento_id, fecha)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
@@ -377,25 +377,39 @@ async function runMigrations() {
   await pool.query(`
     CREATE TABLE IF NOT EXISTS carpa_movimientos (
       id              INT AUTO_INCREMENT PRIMARY KEY,
-      evento_id       INT          NOT NULL,
-      producto_id     INT          NOT NULL,
-      venta_id        INT          NULL,
+      evento_id       INT           NOT NULL,
+      producto_id     INT           NOT NULL,
+      venta_id        INT           NULL,
       tipo            ENUM('carga_inicial','reposicion','venta','merma','ajuste') NOT NULL,
-      cantidad        INT          NOT NULL,
+      cantidad        INT           NOT NULL,
       precio_unitario DECIMAL(12,2) NULL,
-      observacion     VARCHAR(255) NULL,
-      usuario_id      INT          NOT NULL,
-      fecha           DATETIME     NOT NULL,
-      creado_en       DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      anulado         TINYINT(1)   NOT NULL DEFAULT 0,
-      anulado_por     INT          NULL,
-      anulado_en      DATETIME     NULL,
+      observacion     VARCHAR(255)  NULL,
+      usuario_id      VARCHAR(36)   NOT NULL,
+      fecha           DATETIME      NOT NULL,
+      creado_en       DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      anulado         TINYINT(1)    NOT NULL DEFAULT 0,
+      anulado_por     VARCHAR(36)   NULL,
+      anulado_en      DATETIME      NULL,
       FOREIGN KEY (evento_id)   REFERENCES carpa_eventos(id),
       FOREIGN KEY (producto_id) REFERENCES carpa_productos(id),
       FOREIGN KEY (venta_id)    REFERENCES carpa_ventas(id),
       INDEX idx_cm_evento_prod (evento_id, producto_id, anulado)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
+
+  // Fix: tablas creadas antes de este commit usaban INT para usuario_id.
+  // usuarios.usuarioId es VARCHAR(36). Sin este ALTER, MySQL 8.0 en strict
+  // mode rechazaría los INSERT con UUIDs.
+  for (const tbl of ['carpa_ventas', 'carpa_movimientos']) {
+    try {
+      await pool.query(`ALTER TABLE ${tbl} MODIFY COLUMN usuario_id VARCHAR(36) NOT NULL`);
+      await pool.query(`ALTER TABLE ${tbl} MODIFY COLUMN anulada_por VARCHAR(36) NULL`);
+      await pool.query(`ALTER TABLE ${tbl} MODIFY COLUMN anulado_por VARCHAR(36) NULL`);
+    } catch (err) {
+      // ER_BAD_FIELD_ERROR (1054) = columna no existe (tabla recién creada, ya es VARCHAR(36))
+      if (err.code !== 'ER_BAD_FIELD_ERROR') console.error(`⚠ ALTER ${tbl}:`, err.message);
+    }
+  }
 
   console.log('✓ Tablas carpa listas');
 }
