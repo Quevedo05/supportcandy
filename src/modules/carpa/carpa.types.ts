@@ -52,3 +52,41 @@ export const TIPO_LABEL: Record<TipoMovimiento, string> = {
   merma: 'Merma',
   ajuste: 'Ajuste',
 };
+
+export type MedioPago = 'efectivo' | 'transferencia_qr' | 'debito' | 'credito';
+
+export const MEDIO_PAGO_LABEL: Record<MedioPago, string> = {
+  efectivo:         'Efectivo',
+  transferencia_qr: 'Transferencia QR',
+  debito:           'Débito',
+  credito:          'Crédito',
+};
+
+export interface CarpaVenta {
+  id: number;
+  clave_cliente: string;
+  evento_id: number;
+  total: number;
+  medio_pago: MedioPago;
+  usuario_id: string;
+  fecha: string;
+  creado_en: string;
+  anulada: 0 | 1;
+  anulada_por: string | null;
+  anulada_en: string | null;
+  motivo_anulacion: string | null;
+}
+
+export interface VentaItem {
+  producto_id: number;
+  producto_nombre: string;
+  cantidad: number;
+  precio_unitario: number;
+  subtotal: number;
+}
+
+export interface VentaCompleta {
+  venta: CarpaVenta;
+  evento: CarpaEvento;
+  items: VentaItem[];
+}

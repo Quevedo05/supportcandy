@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<!--
+  Demo del comprobante en 80 mm — abrir en Chrome y usar Ctrl+P para verlo como PDF.
+  Configurar impresora: "Guardar como PDF", tamaño personalizado 80mm × auto, sin márgenes.
+-->
+<html>
+<head>
+<meta charset="utf-8">
+<title>Demo comprobante 80 mm</title>
+<style>
+  @page { margin: 0; size: 80mm auto; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Courier New', Courier, monospace;
+    font-size: 10pt;
+    width: 80mm;
+    padding: 3mm 2mm 6mm;
+    color: #000;
+    background: #fff;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .center { text-align: center; }
+  .bold   { font-weight: bold; }
+  .sep    { border-top: 1px dashed #000; margin: 2mm 0; }
+  .header-title  { font-size: 11pt; font-weight: bold; text-align: center; }
+  .header-evento { font-size: 9pt; text-align: center; }
+  .item-nombre { font-size: 9pt; word-break: break-word; margin-top: 1mm; }
+  .item-row  { display: flex; justify-content: space-between; padding-left: 3mm; font-size: 9.5pt; }
+  .total-row { display: flex; justify-content: space-between; font-weight: bold; font-size: 11pt; margin: 1mm 0; }
+  .pago      { font-size: 9.5pt; }
+  .footer    { text-align: center; font-size: 9pt; margin-top: 2mm; line-height: 1.4; }
+  /* Vista previa en pantalla */
+  @media screen {
+    html { background: #e5e7eb; display: flex; justify-content: center; padding: 20px; }
+    body { box-shadow: 0 4px 20px rgba(0,0,0,.2); }
+  }
+</style>
+</head>
+<body>
+  <div class="header-title">AGENCIA CALIDAD SAN JUAN</div>
+  <div class="header-evento">Carpa Costa 2027 — Villa Gesell</div>
+  <div class="sep"></div>
+  <div>Comprobante N° 000042</div>
+  <div>10/01/2027 18:42</div>
+  <div class="sep"></div>
+
+  <!-- Nombre corto -->
+  <div class="item-nombre">Miel de abeja 500 g</div>
+  <div class="item-row">
+    <span>2&nbsp;x&nbsp;$&nbsp;5.000,00</span>
+    <span>$&nbsp;10.000,00</span>
+  </div>
+
+  <!-- Nombre mediano -->
+  <div class="item-nombre">Aceite de oliva extra virgen 500 ml</div>
+  <div class="item-row">
+    <span>1&nbsp;x&nbsp;$&nbsp;8.500,50</span>
+    <span>$&nbsp;8.500,50</span>
+  </div>
+
+  <!-- Nombre largo (prueba de wrap) -->
+  <div class="item-nombre">Nueces peladas premium selección especial temporada 2027 200 g</div>
+  <div class="item-row">
+    <span>3&nbsp;x&nbsp;$&nbsp;4.500,50</span>
+    <span>$&nbsp;13.501,50</span>
+  </div>
+
+  <!-- Importe grande (prueba de que no se corta) -->
+  <div class="item-nombre">Tomates secos en aceite de oliva extra virgen con especias 150 g</div>
+  <div class="item-row">
+    <span>12&nbsp;x&nbsp;$&nbsp;2.800,00</span>
+    <span>$&nbsp;33.600,00</span>
+  </div>
+
+  <div class="sep"></div>
+  <div class="total-row">
+    <span>TOTAL</span>
+    <span>$&nbsp;65.602,00</span>
+  </div>
+  <div class="pago">Pago: Transferencia QR</div>
+  <div class="sep"></div>
+  <div class="footer">
+    <div>¡Gracias por su compra!</div>
+    <div>Comprobante no válido como</div>
+    <div>factura</div>
+  </div>
+</body>
+</html>

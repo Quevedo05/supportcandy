@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Tent, ArrowLeft, ShoppingCart, Package, BarChart2 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { InventarioPage } from './InventarioPage';
+import { VenderPage } from './VenderPage';
 
 type Seccion = 'vender' | 'inventario' | 'resumen';
 
@@ -73,12 +74,7 @@ export function CarpaApp({ onVolver }: CarpaAppProps) {
       {/* Contenido */}
       <main className="flex-1 p-6 overflow-auto">
         {seccion === 'inventario' && <InventarioPage />}
-        {seccion === 'vender' && (
-          <div className="flex flex-col items-center justify-center h-full text-gray-400">
-            <Tent size={48} className="mb-4 opacity-30" />
-            <p className="text-lg font-medium">Pantalla de ventas — Fase 4</p>
-          </div>
-        )}
+        {seccion === 'vender' && <VenderPage />}
         {seccion === 'resumen' && (
           <div className="flex flex-col items-center justify-center h-full text-gray-400">
             <BarChart2 size={48} className="mb-4 opacity-30" />
