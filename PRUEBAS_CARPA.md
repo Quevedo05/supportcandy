@@ -68,6 +68,29 @@ Cómo se armó: esquema de `main` (`git show main:backend/db/schema.sql`) + las 
 
 **Límite:** es una aproximación. Producción tiene datos reales y puede tener tablas o columnas históricas que no están en el repo. Por eso el paso 1.5 de DEPLOY_CARPA.md y los backups siguen siendo necesarios.
 
+## Varias instancias a la vez (PM2 cluster, 2026-12-29)
+
+Producción corre `supportcandy-api` en PM2 cluster (`instances: 'max'`, 4 instancias). Se simuló con **4 procesos Node del mismo `server.js`** en los puertos 4101–4104, todos contra el MySQL 8.0.46 portable (127.0.0.1:3380, base `prodlike`; el XAMPP de 3306 no se tocó). **No se usó PM2 real** (no está instalado en la máquina de desarrollo).
+
+Base de partida: esquema de `main` + migraciones de producción + arranque del backend de `main`, sin tablas `carpa_*`. Esta base tiene 15 tablas (no incluye las de planillas/entradas/ingresos de SAVEAN), por eso cada arranque imprime `⚠ No se pudo agregar pago_comprobante_url: Table 'prodlike.ingresos_savean' doesn't exist`; es ruido de la base de prueba y se contó aparte.
+
+| # | Prueba | Estado | Detalle |
+|---|---|---|---|
+| C1 | 4 backends arrancando a la vez, **commit b50ba42 (sin candado)**, 5 rondas | ❌ FALLA 0/5 | en las 5 rondas (repetidas dos veces, 10 en total) murieron 1 o 2 instancias por ronda con `Failed to start server: Deadlock found when trying to get lock` (exit 1). En producción PM2 las reiniciaría, pero el arranque no es limpio; las tablas de carpa igual quedaron bien creadas |
+| C2 | 4 backends arrancando a la vez, **con `GET_LOCK` en `runMigrationsExclusivo()`** (`backend/server.js`), 5 rondas | ✅ PASA 5/5 | en cada ronda: 4 instancias arriba y vivas, 4 tablas `carpa_*`, 4 columnas `varchar(36)`, 0 deadlocks, 0 errores; 5–8 s hasta que las 4 escuchan |
+| C3 | Ventas simultáneas repartidas entre las 4 instancias (3 corridas completas) | ✅ PASA | ver abajo |
+
+Detalle de C3 (cada corrida parte de la base restaurada):
+- Producto con stock 5 y 24 compradores a la vez repartidos entre las 4 instancias → exactamente 5 ventas (201) y 19 rechazos por stock (400); stock final 0 visto igual desde las 4.
+- Última unidad (stock 1) con 12 compradores → 1 venta, 11 rechazos.
+- Reintento de la misma venta (`clave_cliente` igual) enviado 8 veces a la vez a las 4 instancias, ×10 claves → siempre 1 venta, 1 movimiento, mismo id en todas las respuestas, un solo 201 y el resto 200; nunca 400 ni 500.
+- Caso 4b entre instancias: última unidad + misma clave enviada a las 4 instancias → 1×201 y 3×200 (ningún "stock insuficiente" falso).
+- Misma `clave_cliente` con ítems distintos desde 4 instancias → una sola venta; las demás devuelven la original.
+- 60 ventas simultáneas con dos productos en orden cruzado (B+C / C+B) entre las 4 instancias → 60×201, sin deadlocks.
+- Consistencia: stock igual en las 4 instancias y coincide con los movimientos, ningún stock negativo, ninguna venta sin movimientos, total de cada venta = suma de sus ítems, ninguna `clave_cliente` repetida; logs de los 4 backends sin errores.
+
+**Estado en memoria de `routes/carpa.js`:** revisado completo. A nivel de módulo solo hay `express`, `autenticar`, `pool` y `router`; no hay `Map`, `Set`, caché, contadores ni temporizadores. Todo el estado (eventos, stock, ventas, idempotencia por `clave_cliente`) vive en MySQL, así que no depende de qué instancia atienda cada petición. Único detalle: `POST /ventas` hace `SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED` sobre una conexión del pool y no lo revierte; queda en esa conexión (es por conexión, no se comparte entre instancias) y solo afecta a quien la reutilice después en esa misma instancia. No hay efecto observado.
+
 ## Pendiente (necesita la impresora / el puesto real)
 
 - **9. Comprobante en 80 mm:** probar en la PC de la carpa con la Hasar 180 y papel de 80 mm, con productos de nombre largo e importes grandes (ver `README_CARPA_PC.md`).

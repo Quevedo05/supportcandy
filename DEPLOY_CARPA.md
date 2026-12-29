@@ -3,9 +3,9 @@
 Rama a mergear: `feature/carpa` → `main`
 Servidor: `marodriguez@ejecutivo.sanjuan.gob`
 Directorio del sistema: `/var/www/sistema`
-Proceso PM2: `supportcandy-api`
+Procesos PM2: `supportcandy-api` (API, cluster) y `sistema` (vite preview, puerto 3000; ver 1.7 si realmente sirve el frontend)
 
-> **Hacer este deploy fuera del horario de uso.** Durante el `npm run build` (paso 3.4) la web puede fallar o verse en blanco: Vite vacía `dist/` al empezar y recién lo completa al terminar (1–2 minutos o más en el servidor). Además el reinicio del backend (3.5) corta la API unos segundos.
+> **Hacer este deploy fuera del horario de uso.** Durante el `npm run build` (paso 3.4) la web puede fallar o verse en blanco: Vite vacía `dist/` al empezar y recién lo completa al terminar (1–2 minutos o más en el servidor). Además el reinicio del backend (3.5) puede cortar la API unos segundos (menos con `pm2 reload`).
 
 ## Estado verificado de producción (2026-12-29)
 
@@ -133,6 +133,32 @@ Esperado:
 - Si falta `VITE_API_URL` en los 4 archivos, el build no sabe a dónde apuntar: **no continuar**.
 Anotar el resultado; si algo no coincide, resolverlo **antes** del pull.
 
+### 1.7 ¿Quién sirve el frontend: nginx directo desde `dist/` o el proceso `sistema` (vite preview, puerto 3000)? (solo lectura)
+Del resultado depende **qué hay que reiniciar después del build** (paso 3.4/3.5). No cambia nada: son solo lecturas.
+
+```bash
+# a) Qué dice nginx para este dominio (imprime la config activa; se filtra solo lo que importa)
+sudo nginx -T 2>/dev/null | grep -n -E "server_name|^\s*root |^\s*alias |proxy_pass|try_files|location "
+
+# b) Qué procesos escuchan: 3000 = vite preview ("sistema"), 4000 = API
+sudo pm2 status
+sudo ss -ltnp | grep -E ":(3000|4000)\b"
+
+# c) Comparar qué index.html entrega cada camino (el nombre del bundle lleva hash)
+ls -la /var/www/sistema/dist/index.html
+curl -s https://sistema.agenciacalidadsanjuan.com.ar/ | grep -o 'assets/index-[^"]*\.js' | head -1     # por nginx
+curl -s http://127.0.0.1:3000/                       | grep -o 'assets/index-[^"]*\.js' | head -1     # directo al proceso "sistema"
+grep -o 'assets/index-[^"]*\.js' /var/www/sistema/dist/index.html | head -1                           # lo que hay en disco
+```
+Cómo leerlo:
+- En el bloque `server` del dominio, `root /var/www/sistema/dist;` + `try_files ... /index.html` y **sin** `proxy_pass` hacia el 3000 → **nginx sirve `dist/` directo**. El proceso `sistema` puede estar corriendo pero no interviene: después del build no hay que reiniciar nada del frontend.
+- `location / { proxy_pass http://127.0.0.1:3000; }` (o `localhost:3000`) → **el frontend pasa por el proceso `sistema`**. Después del build, además del backend hay que confirmar que ese proceso entrega el `index.html` nuevo (comparar las tres líneas de la parte c: deben ser iguales). Si no coinciden: `sudo pm2 restart sistema` (no `supportcandy-api`).
+- Las rutas `/api` deben ir por `proxy_pass` al puerto 4000 (API); eso es independiente de lo anterior.
+- Si la parte c) da tres nombres de bundle distintos antes del deploy, anotarlo: es el estado normal de partida que se va a comparar después.
+- Si `sudo nginx -T` no existe o falla, pedir la config a quien administra el servidor; no suponer.
+
+Anotar cuál de los dos casos es y cuántas instancias figuran para `supportcandy-api` en `pm2 status` (`ecosystem.config.js` dice `instances: 'max'`, o sea una por núcleo; en producción se esperan 4) y que el modo sea `cluster`.
+
 ---
 
 ## 2. Backup
@@ -216,13 +242,23 @@ sudo cp -r /var/backups/dist_previo_carpa_<TIMESTAMP> /var/www/sistema/dist
 ```
 
 ### 3.5 Reiniciar el backend
+Producción corre `supportcandy-api` en **modo cluster, una instancia por núcleo (4)**. Con `restart` PM2 baja y levanta las 4 a la vez, y las 4 corren `runMigrations()` al mismo tiempo; con `reload` las recicla **de a una** (la nueva tiene que quedar escuchando antes de bajar la vieja), así que casi no hay corte de la API y solo la primera instancia nueva crea las tablas de carpa.
+
+**Usar `reload`** (en cluster; si `pm2 status` muestra `fork` en vez de `cluster`, `reload` equivale a `restart`):
 ```bash
-sudo pm2 restart supportcandy-api
-sleep 5
+sudo pm2 status                         # confirmar modo "cluster" y 4 instancias online
+sudo pm2 reload supportcandy-api
+sleep 15
 sudo pm2 status
-sudo pm2 logs supportcandy-api --lines 40 --nostream | grep -i -E "carpa|Server running|Failed|⚠"
+sudo pm2 logs supportcandy-api --lines 80 --nostream | grep -i -E "carpa|Server running|Failed|⚠|Deadlock"
 ```
-Esperado en los logs: `✓ Tablas carpa listas` y `Server running on port ...`. El proceso debe quedar `online`.
+- Límite de `reload`: PM2 espera hasta `listen_timeout` (8 s por defecto; `ecosystem.config.js` no lo cambia) a que la instancia nueva escuche. `app.listen` se ejecuta **después** de `runMigrations()`, así que si las migraciones tardan más que eso PM2 sigue de largo y baja la vieja igual. En las pruebas locales (base tipo producción, MySQL 8.0.46) 4 instancias arrancando a la vez tardaron 5–8 s en quedar escuchando; con `reload` la primera hace todo el trabajo sola, pero si tarda más que `listen_timeout` no repetirlo a ciegas: mirar los logs.
+- Con `reload` conviven unos segundos instancias viejas y nuevas. No hay problema: este deploy solo **agrega** tablas (`CREATE TABLE IF NOT EXISTS`) y rutas `/api/carpa/*`; el código viejo ignora las tablas. Lo único visible: una petición a `/api/carpa/...` que caiga en una instancia vieja devuelve 404 durante esos segundos.
+- Las instancias se coordinan con un candado de MySQL (`GET_LOCK('migraciones:<base>', 120 s)` en `backend/server.js`), así que aunque arranquen varias a la vez (un `restart`, un crash en cadena) las migraciones se ejecutan de a una. Sin ese candado, arrancar 4 instancias a la vez sobre una base sin tablas de carpa produjo `Deadlock found when trying to get lock` e instancias caídas con `exit(1)` en 5 de 5 pruebas.
+- **No se probó con PM2 real** (en la máquina de desarrollo no está instalado): lo que se verificó es el arranque simultáneo de 4 procesos Node con el mismo `server.js`. Si el `reload` no sale como se espera, `sudo pm2 restart supportcandy-api` también es válido y, con el candado, seguro.
+- Si el frontend pasa por el proceso `sistema` (resultado de 1.7) y el índice nuevo no se ve, ese proceso es otro: `sudo pm2 restart sistema`.
+
+Esperado en los logs: `✓ Tablas carpa listas` (una vez) y `Server running on port ...` (una por instancia). Los procesos deben quedar `online`, ninguno con reinicios en aumento.
 Si aparece `⚠ Falló la creación de tablas de carpa`, el resto del sistema **sí arrancó** (tickets y SAVEAN funcionan); solo carpa no. Copiar el error y no seguir con la verificación de carpa.
 Si aparece `Failed to start server`, el backend no arrancó: ir a la sección 5.
 
@@ -288,6 +324,7 @@ sudo npm run build
 Alternativa rápida si el build falla: `sudo rm -rf dist && sudo cp -r /var/backups/dist_previo_carpa_<TIMESTAMP> dist`.
 
 ### 5.3 Reiniciar
+Para volver atrás conviene `restart` (todas las instancias pasan a la versión anterior al mismo tiempo y no conviven dos versiones):
 ```bash
 sudo pm2 restart supportcandy-api
 sleep 5
@@ -316,4 +353,4 @@ No se toca en el rollback. Si por error faltara contenido: `sudo cp -a /var/back
 
 ## Nota sobre runMigrations()
 
-Al reiniciar, `runMigrations()` corre solo. La creación de tablas `carpa_*` está aislada en su propio `try/catch`: si falla, se registra `⚠ Falló la creación de tablas de carpa...` y tickets y SAVEAN arrancan igual. Cualquier otro error de `runMigrations()` (las migraciones previas) termina el proceso con `exit(1)` y PM2 lo reinicia en bucle: ver `sudo pm2 logs supportcandy-api --lines 50` y volver atrás con la sección 5.
+Al reiniciar, `runMigrations()` corre solo, **una vez por instancia** (4 en cluster). Se ejecuta dentro de `runMigrationsExclusivo()`, que toma un `GET_LOCK` de MySQL (espera hasta 120 s) para que las instancias no migren a la vez; si no se obtiene el candado, esa instancia termina con `exit(1)` y PM2 la reinicia. La creación de tablas `carpa_*` está aislada en su propio `try/catch`: si falla, se registra `⚠ Falló la creación de tablas de carpa...` y tickets y SAVEAN arrancan igual. Cualquier otro error de `runMigrations()` (las migraciones previas) termina el proceso con `exit(1)` y PM2 lo reinicia en bucle: ver `sudo pm2 logs supportcandy-api --lines 50` y volver atrás con la sección 5.

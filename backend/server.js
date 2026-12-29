@@ -413,10 +413,33 @@ async function runMigrations() {
 }
 
 // ─── Startup ──────────────────────────────────────────────────────────────────
+// Con PM2 en cluster varias instancias arrancan a la vez y ejecutan las mismas
+// migraciones (ALTER TABLE, CREATE TABLE con FK). En paralelo, MySQL puede cortar
+// una con "Deadlock found when trying to get lock" y esa instancia no arranca.
+// Se serializan con un lock de MySQL (GET_LOCK): las demás esperan su turno y,
+// como todas las migraciones son idempotentes, encuentran el trabajo hecho.
+// Si el proceso muere con el lock tomado, MySQL lo libera al cerrarse la conexión.
+async function runMigrationsExclusivo() {
+  const { pool } = require('./db/connection');
+  const lockName = `migraciones:${process.env.DB_NAME || 'agencia_calidad'}`;
+  const lockConn = await pool.getConnection();
+  try {
+    const [[r]] = await lockConn.query('SELECT GET_LOCK(?, 120) AS ok', [lockName]);
+    if (Number(r.ok) !== 1) throw new Error('No se pudo obtener el lock de migraciones (esperó 120 s)');
+    try {
+      await runMigrations();
+    } finally {
+      await lockConn.query('SELECT RELEASE_LOCK(?)', [lockName]).catch(() => {});
+    }
+  } finally {
+    lockConn.release();
+  }
+}
+
 async function start() {
   try {
     await testConnection();
-    await runMigrations();
+    await runMigrationsExclusivo();
     app.listen(PORT, () => {
       console.log(`Server running on port ${PORT}`);
       console.log(`Allowed CORS origins: ${allowedOrigins.join(', ') || '(none configured)'}`);
