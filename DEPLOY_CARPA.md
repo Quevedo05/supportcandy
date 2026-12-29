@@ -5,6 +5,8 @@ Servidor: `marodriguez@ejecutivo.sanjuan.gob`
 Directorio del sistema: `/var/www/sistema`
 Proceso PM2: `supportcandy-api`
 
+> **Hacer este deploy fuera del horario de uso.** Durante el `npm run build` (paso 3.4) la web puede fallar o verse en blanco: Vite vacía `dist/` al empezar y recién lo completa al terminar (1–2 minutos o más en el servidor). Además el reinicio del backend (3.5) corta la API unos segundos.
+
 ## Estado verificado de producción (2026-12-29)
 
 - MySQL **8.0.46**.
@@ -24,15 +26,19 @@ Sube entonces: carpa **y** el fix `ea135dc`. No sube nada más. En concreto, el 
 ## Reglas del servidor — leer antes de tocar nada
 
 1. **`.git` requiere `sudo`.** Todos los comandos `git` van con `sudo`, también los de solo lectura.
-2. **NUNCA usar `git clean`** (ni `git stash -u`, ni `git checkout .`). `backend/uploads/` **no está en git**: contiene archivos reales de usuarios y `git clean` los borraría. Tampoco borrar `vite.config.js`.
-3. **Cambios locales esperados** en el servidor (no son un error, no se commitean ni se descartan):
+2. **NUNCA usar `git clean`** (ni `git stash -u`, ni `git checkout .`). Borraría todos los archivos sin trackear de la regla 3, en particular `backend/uploads/` (archivos reales de usuarios, fuera de git) y `vite.config.js`.
+3. **Cambios locales esperados** en el servidor (no son un error: no se commitean, no se descartan y **no se borran**). `sudo git status --short` muestra:
    - `M package-lock.json`
    - `M tsconfig.tsbuildinfo`
    - `M tsconfig.node.tsbuildinfo`
+   - `?? backend/uploads/` — archivos reales de usuarios; no está en git.
    - `?? vite.config.js` — copia compilada de `vite.config.ts` que genera `tsc -b` en cada build.
-   Si `git status` muestra **cualquier otra cosa**, detener y revisar antes de seguir.
+   - `?? vite.config.d.ts` — otro archivo generado por la compilación de la config (probablemente `tsc -b`).
+   - Archivos sueltos con nombres raros, **también esperados**, que parecen haber quedado de redirecciones o comandos pegados por error: `-`, `11.17.0`, `SELECT`, `^C`, `mysql`, `tsc` y `agencia-calidad-san-juan@0.1.0`.
+   Esos nombres raros **no se tocan**: no borrarlos, ni moverlos, ni "limpiarlos". Si `git status` muestra **cualquier otra cosa**, detener y revisar antes de seguir.
 4. **No correr `npm install` ni `npm ci`.** Este deploy no cambia dependencias y tocaría `package-lock.json`.
-5. `git reset --hard` solo se usa en el rollback (sección 5), nunca antes. No borra archivos sin trackear, pero sí descarta los cambios locales de archivos trackeados (por eso se respaldan en 1.0).
+5. **MySQL se usa con `sudo mysql` / `sudo mysqldump`** (el usuario `root` autentica por socket; `mysql -u root -p` da `ERROR 1698`). No hay contraseña que escribir.
+6. `git reset --hard` solo se usa en el rollback (sección 5), nunca antes. No borra archivos sin trackear, pero sí descarta los cambios locales de archivos trackeados (por eso se respaldan en 1.0).
 
 ---
 
@@ -62,13 +68,13 @@ El `.patch` debe pesar más de 0 bytes (contiene los cambios de `package-lock.js
 
 ### 1.1 Versión de MySQL
 ```bash
-mysql -u root -p -N -e "SELECT VERSION();"
+sudo mysql -N -e "SELECT VERSION();"
 ```
 Esperado: `8.0.46`.
 
 ### 1.2 Tipo de `usuarios.usuarioId`
 ```bash
-mysql -u root -p agencia_calidad -e "
+sudo mysql agencia_calidad -e "
   SELECT COLUMN_NAME, DATA_TYPE, CHARACTER_MAXIMUM_LENGTH
   FROM information_schema.COLUMNS
   WHERE TABLE_SCHEMA='agencia_calidad' AND TABLE_NAME='usuarios' AND COLUMN_NAME='usuarioId';"
@@ -90,7 +96,7 @@ Esperado: `{"status":"ok", ...}`. Si no responde, resolver antes de seguir.
 
 ### 1.5 Confirmar que no hay migraciones pendientes (ya verificado el 2026-12-29)
 ```bash
-mysql -u root -p agencia_calidad -N -e "
+sudo mysql agencia_calidad -N -e "
 SELECT COLUMN_NAME FROM information_schema.COLUMNS
  WHERE TABLE_SCHEMA='agencia_calidad' AND TABLE_NAME='usuarios'
    AND COLUMN_NAME IN ('puede_solicitar','formularioId');
@@ -100,18 +106,49 @@ SELECT TABLE_NAME FROM information_schema.TABLES
 ```
 Esperado: `puede_solicitar`, `formularioId` y `solicitudes_savean`; **ninguna** tabla `carpa_*`.
 
+### 1.6 Variables VITE del build (solo lectura, antes del pull)
+El frontend se compila con `VITE_API_URL` **dentro del código**: si el build toma otra URL (por ejemplo `localhost`), la web queda rota y recién se nota al terminar. Vite lee **todos** estos archivos, de menor a mayor prioridad (el de abajo pisa a los de arriba):
+
+| Orden | Archivo | ¿Lo lee `npm run build`? |
+|---|---|---|
+| 1 (menor) | `.env` | sí |
+| 2 | `.env.local` | sí |
+| 3 | `.env.production` | sí |
+| 4 (mayor) | `.env.production.local` | sí |
+| — | `.env.development`, `.env.development.local` | **no** (solo `npm run dev`) |
+| — | variable ya exportada en la shell | **gana sobre todos los archivos** |
+
+```bash
+cd /var/www/sistema
+sudo sh -c 'ls -la .env* 2>/dev/null'
+sudo sh -c 'grep -H "^VITE_" .env .env.local .env.production .env.production.local 2>/dev/null'
+sudo sh -c 'env | grep "^VITE_"'      # debe salir vacío
+```
+(El `grep ^VITE_` muestra solo las variables públicas de Vite; no imprimir los `.env` completos porque pueden tener otros secretos.)
+
+Esperado:
+- **Todas** las líneas `VITE_API_URL=` que aparezcan, en cualquiera de los 4 archivos, valen `https://sistema.agenciacalidadsanjuan.com.ar/api`. Basta una sola con otro valor en un archivo de mayor prioridad para que gane.
+- Ninguna variable `VITE_` apunta a `localhost`, `127.0.0.1` ni a otro dominio.
+- La última orden (`env`) sale vacía. Si no, `unset` esa variable en la sesión antes del build.
+- Si falta `VITE_API_URL` en los 4 archivos, el build no sabe a dónde apuntar: **no continuar**.
+Anotar el resultado; si algo no coincide, resolverlo **antes** del pull.
+
 ---
 
 ## 2. Backup
 
 ### 2.1 Base de datos
+El dump contiene datos personales de ciudadanos: se escribe **como root** y queda **legible solo para root**.
 ```bash
-mysqldump -u root -p --single-transaction agencia_calidad \
-  > /var/backups/agencia_calidad_previo_carpa_$(date +%Y%m%d_%H%M%S).sql
-ls -lh /var/backups/agencia_calidad_previo_carpa_*.sql | tail -1
-tail -1 /var/backups/agencia_calidad_previo_carpa_*.sql | tail -1
+sudo sh -c 'umask 077; mysqldump --single-transaction agencia_calidad > /var/backups/agencia_calidad_previo_carpa_$(date +%Y%m%d_%H%M%S).sql'
+sudo chmod 600 /var/backups/agencia_calidad_previo_carpa_*.sql
+sudo ls -l /var/backups/agencia_calidad_previo_carpa_*.sql
+sudo tail -1 /var/backups/agencia_calidad_previo_carpa_*.sql
 ```
-Debe pesar más de 1 MB y la última línea debe ser `-- Dump completed on ...`. Si no, repetir.
+- `ls -l` debe mostrar permisos `-rw-------` y dueño `root root`, y un tamaño de más de 1 MB.
+- La última línea debe ser `-- Dump completed on ...`. Si no, borrar ese archivo y repetir.
+- El redireccionamiento `>` va **dentro** de `sudo sh -c`: si se escribe afuera, lo hace tu usuario y no root.
+- No copiar el dump a otra máquina ni a una carpeta compartida sin cifrarlo.
 
 ### 2.2 `dist/`
 ```bash
@@ -157,21 +194,26 @@ sudo git diff --stat 73e0b47 HEAD | grep -i carpa     # debe listar backend/rout
 sudo git status --short
 ls /var/www/sistema/backend/uploads | head -3           # los archivos siguen ahí
 ```
-`git status --short` debe volver a mostrar solo `M package-lock.json` y `?? vite.config.js` (las `tsbuildinfo` reaparecen modificadas después del build).
+`git status --short` debe volver a mostrar solo lo de la regla 3, **menos** las dos `tsbuildinfo`, que reaparecen modificadas después del build.
 
-### 3.3 Confirmar que el build usa la URL de producción
-```bash
-cat /var/www/sistema/.env.production
-```
-Debe tener `VITE_API_URL=https://sistema.agenciacalidadsanjuan.com.ar/api`. Si no existe o difiere, **no continuar**.
+### 3.3 Confirmar que las variables VITE siguen bien
+Repetir el control del paso **1.6** (el pull no toca los `.env*`, pero se confirma). Si no coincide, **no continuar**.
 
 ### 3.4 Build del frontend
+> ⚠ **Desde que arranca el build hasta que termina, la web puede fallar o verse en blanco** (Vite vacía `dist/` al empezar). Debe hacerse **fuera del horario de uso**. No interrumpir el build con Ctrl+C.
 ```bash
 cd /var/www/sistema
 sudo npm run build
 grep -r "sistema.agenciacalidadsanjuan" dist/assets/*.js | head -3
+grep -rl "localhost:4000" dist/assets/*.js | head -3        # debe salir VACÍO
+ls -l dist/index.html
 ```
-Tarda 1–2 minutos y debe terminar sin errores. Debe aparecer la URL de producción.
+Tarda 1–2 minutos y debe terminar sin errores. Debe aparecer la URL de producción y **no** debe aparecer `localhost:4000`.
+**Si el build falla o `dist/` queda incompleto**, restaurar de inmediato la copia del paso 2.2 para que la web vuelva a funcionar mientras se investiga:
+```bash
+sudo rm -rf /var/www/sistema/dist
+sudo cp -r /var/backups/dist_previo_carpa_<TIMESTAMP> /var/www/sistema/dist
+```
 
 ### 3.5 Reiniciar el backend
 ```bash
@@ -190,7 +232,7 @@ Si aparece `Failed to start server`, el backend no arrancó: ir a la sección 5.
 
 ### 4.1 Tablas de carpa creadas
 ```bash
-mysql -u root -p agencia_calidad -N -e "
+sudo mysql agencia_calidad -N -e "
 SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE FROM information_schema.COLUMNS
  WHERE TABLE_SCHEMA='agencia_calidad' AND TABLE_NAME LIKE 'carpa\_%'
    AND COLUMN_NAME IN ('usuario_id','anulada_por','anulado_por');"
@@ -217,7 +259,7 @@ curl -s https://sistema.agenciacalidadsanjuan.com.ar/api/carpa/ping -H "Authoriz
 ```bash
 sudo git status --short
 ```
-Solo lo de la regla 3 (`package-lock.json`, las dos `tsbuildinfo`, `vite.config.js`). Nada nuevo.
+Solo lo de la regla 3. Nada nuevo.
 
 ---
 
@@ -231,11 +273,12 @@ cd /var/www/sistema
 sudo git reset --hard <HASH_PRODUCCION>
 sudo git rev-parse HEAD                       # debe coincidir EXACTAMENTE con el hash anotado
 sudo git apply /var/backups/cambios_locales_previo_carpa.patch
-sudo git status --short                       # de nuevo: package-lock.json, 2 tsbuildinfo, vite.config.js
+sudo git status --short                       # de nuevo solo lo de la regla 3
 ```
 - `reset --hard` solo afecta archivos trackeados: **no borra `backend/uploads/` ni `vite.config.js`**. Descarta los cambios locales de `package-lock.json` y de las `tsbuildinfo`; el `git apply` los devuelve.
 - Si `git apply` falla: `sudo cp /var/backups/package-lock.json.previo_carpa package-lock.json` (las `tsbuildinfo` se regeneran solas con el build).
 - **No usar `git clean` ni `git revert`.**
+- Si el rollback incluye volver a compilar (5.2), aplica el mismo aviso de la 3.4: hacerlo fuera del horario de uso si es posible.
 
 ### 5.2 Regenerar el build
 ```bash
@@ -255,13 +298,16 @@ curl -s https://sistema.agenciacalidadsanjuan.com.ar/api/health
 ### 5.4 Base de datos (normalmente no hace falta)
 Las tablas `carpa_*` son nuevas y el código anterior las ignora. Dejarlas. Solo si se quiere eliminarlas por completo (en este orden, por las claves foráneas):
 ```bash
-mysql -u root -p agencia_calidad -e "
+sudo mysql agencia_calidad -e "
   DROP TABLE IF EXISTS carpa_movimientos;
   DROP TABLE IF EXISTS carpa_ventas;
   DROP TABLE IF EXISTS carpa_productos;
   DROP TABLE IF EXISTS carpa_eventos;"
 ```
-Restaurar la base completa (`mysql -u root -p agencia_calidad < /var/backups/<ARCHIVO_BACKUP>`) solo si hubo daño real en datos existentes; este deploy no modifica tablas existentes.
+Restaurar la base completa solo si hubo daño real en datos existentes (este deploy no modifica tablas existentes). El `<` va dentro de `sudo sh -c` porque el dump solo lo puede leer root:
+```bash
+sudo sh -c 'mysql agencia_calidad < /var/backups/<ARCHIVO_BACKUP>'
+```
 
 ### 5.5 `backend/uploads/`
 No se toca en el rollback. Si por error faltara contenido: `sudo cp -a /var/backups/uploads_previo_carpa_<TIMESTAMP>/. /var/www/sistema/backend/uploads/`.
