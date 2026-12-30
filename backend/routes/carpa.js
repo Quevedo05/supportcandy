@@ -142,6 +142,8 @@ const RE_NOTACION_CIENTIFICA = /^[+-]?\d+([.,]\d+)?[eE][+-]?\d+$/;
 // → { codigo: string|null } o { error: string }. undefined/null/'' = sin código.
 function normalizarCodigoBarras(raw) {
   if (raw === undefined || raw === null) return { codigo: null };
+  if (typeof raw === 'number')
+    return { error: `El código ${raw} llegó como número: se pierden los ceros iniciales y Excel redondea a partir de 15 dígitos. Guardá la columna como texto.` };
   if (typeof raw !== 'string') return { error: 'El código de barras tiene que enviarse como texto.' };
   const s = raw.trim();
   if (s === '') return { codigo: null };
@@ -401,48 +403,172 @@ router.patch('/productos/:id', autenticar, soloCarpa, async (req, res) => {
   }
 });
 
-// POST /api/carpa/productos/importar — debe ir ANTES de /:id
+// ── Importación de productos (archivo .xlsx / .csv o pegado desde Excel) ─────────
+// El navegador lee el archivo y manda las filas; acá se valida TODO (única fuente de reglas) y se importa
+// todo o nada. /productos/importar/validar es la vista previa (no escribe nada); /productos/importar guarda.
+const MAX_FILAS_IMPORTACION = 2000;
+const MAX_ENTERO = 2147483647;
+
+// Aproxima la comparación de utf8mb4_unicode_ci (sin tildes, sin mayúsculas, sin espacios al final)
+const claveNombre = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+$/, '').replace(/^\s+/, '');
+const celdaTexto = (v) => (v === undefined || v === null ? '' : typeof v === 'string' ? v.trim() : String(v).trim());
+
+// Precio estricto: 8500 · 8.500 · 8.500,50 · 8500,5 · 8500.50 · 8,500.50 (con $ opcional)
+function precioImportacion(raw) {
+  if (raw === undefined || raw === null || (typeof raw === 'string' && raw.trim() === '')) return { error: 'El precio es obligatorio.' };
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw) || raw < 0) return { error: `Precio inválido: "${raw}".` };
+    if (raw > 9999999999.99) return { error: 'El precio es demasiado grande.' };
+    return { valor: Math.round(raw * 100) / 100 };
+  }
+  const t = String(raw).trim().replace(/^\$\s*/, '');
+  const formato = /^\d+$/.test(t) || /^\d+[.,]\d{1,2}$/.test(t) || /^\d{1,3}(\.\d{3})+(,\d{1,2})?$/.test(t) || /^\d{1,3}(,\d{3})+(\.\d{1,2})?$/.test(t);
+  const v = formato ? parsearPrecio(t) : null;
+  if (v === null) return { error: `Precio inválido: "${celdaTexto(raw)}".` };
+  if (v > 9999999999.99) return { error: 'El precio es demasiado grande.' };
+  return { valor: v };
+}
+
+function enteroImportacion(raw, etiqueta) {
+  if (raw === undefined || raw === null || (typeof raw === 'string' && raw.trim() === '')) return { valor: 0 };
+  const n = typeof raw === 'number' ? raw : (/^\d+$/.test(String(raw).trim()) ? Number(String(raw).trim()) : NaN);
+  if (!Number.isInteger(n) || n < 0 || n > MAX_ENTERO) return { error: `${etiqueta} tiene que ser un número entero de 0 o más (llegó "${celdaTexto(raw)}").` };
+  return { valor: n };
+}
+
+async function eventoActivoRaw(db) {
+  const [[ev]] = await db.query('SELECT id, nombre FROM carpa_eventos WHERE activo = 1 ORDER BY id DESC LIMIT 1');
+  return ev ?? null;
+}
+
+// Valida todas las filas y las compara con la base. No escribe nada.
+async function validarImportacion(db, filasIn) {
+  const evento = await eventoActivoRaw(db);
+  const filas = filasIn.map((raw, i) => {
+    const r = (raw && typeof raw === 'object') ? raw : {};
+    const errores = [];
+    const fila = Number.isInteger(r.fila) && r.fila > 0 ? r.fila : i + 1;
+    const nombre = celdaTexto(r.nombre);
+    if (!nombre) errores.push('El nombre es obligatorio.');
+    else if (nombre.length > 150) errores.push('El nombre no puede tener más de 150 caracteres.');
+    const categoria = celdaTexto(r.categoria) || null;
+    if (categoria && categoria.length > 80) errores.push('La categoría no puede tener más de 80 caracteres.');
+    const unidad = celdaTexto(r.unidad) || 'unidad';
+    if (unidad.length > 30) errores.push('La unidad no puede tener más de 30 caracteres.');
+    const pr = precioImportacion(r.precio); if (pr.error) errores.push(pr.error);
+    const ca = enteroImportacion(r.cantidad ?? r.cantidad_inicial, 'La cantidad que llevan'); if (ca.error) errores.push(ca.error);
+    const sm = enteroImportacion(r.stock_minimo, '"Avisar cuando queden"'); if (sm.error) errores.push(sm.error);
+    const cb = normalizarCodigoBarras(r.codigo_barras); if (cb.error) errores.push(cb.error);
+    if (ca.valor > 0 && !evento) errores.push('No hay evento activo: no se puede cargar cantidad. Dejala vacía o creá el evento primero.');
+    return { fila, estado: 'ok', errores, nombre, categoria, unidad, precio: pr.valor ?? null, cantidad: ca.valor ?? 0, stock_minimo: sm.valor ?? 0, codigo_barras: cb.codigo ?? null };
+  });
+
+  // Productos que ya existen (mismo nombre): se avisan y NO se tocan
+  const nombres = [...new Set(filas.map(f => f.nombre).filter(Boolean))];
+  const existentes = new Map();
+  if (nombres.length) {
+    const [rows] = await db.query('SELECT id, nombre, codigo_barras FROM carpa_productos WHERE nombre IN (?)', [nombres]);
+    for (const e of rows) existentes.set(claveNombre(e.nombre), e);
+  }
+  const vistosNombre = new Map(); const vistosCodigo = new Map();
+  for (const f of filas) {
+    const ex = f.nombre ? existentes.get(claveNombre(f.nombre)) : null;
+    if (ex) { f.estado = 'existe'; f.existente = { id: ex.id, nombre: ex.nombre }; continue; }
+    if (f.nombre) {
+      const k = claveNombre(f.nombre);
+      if (vistosNombre.has(k)) f.errores.push(`El nombre está repetido en la fila ${vistosNombre.get(k)}.`); else vistosNombre.set(k, f.fila);
+    }
+    if (f.codigo_barras) {
+      if (vistosCodigo.has(f.codigo_barras)) f.errores.push(`El código de barras "${f.codigo_barras}" está repetido en la fila ${vistosCodigo.get(f.codigo_barras)}.`);
+      else vistosCodigo.set(f.codigo_barras, f.fila);
+    }
+  }
+  // Códigos que ya son de otro producto de la base
+  const codigos = [...new Set(filas.filter(f => f.estado === 'ok' && f.codigo_barras).map(f => f.codigo_barras))];
+  if (codigos.length) {
+    const [rows] = await db.query('SELECT nombre, codigo_barras FROM carpa_productos WHERE codigo_barras IN (?)', [codigos]);
+    const porCodigo = new Map(rows.map(r => [r.codigo_barras, r.nombre]));
+    for (const f of filas) if (f.estado === 'ok' && f.codigo_barras && porCodigo.has(f.codigo_barras))
+      f.errores.push(`El código de barras "${f.codigo_barras}" ya es del producto "${porCodigo.get(f.codigo_barras)}".`);
+  }
+  for (const f of filas) if (f.estado === 'ok' && f.errores.length) f.estado = 'error';
+
+  const nuevos = filas.filter(f => f.estado === 'ok');
+  const resumen = {
+    total: filas.length,
+    nuevos: nuevos.length,
+    existentes: filas.filter(f => f.estado === 'existe').length,
+    conErrores: filas.filter(f => f.estado === 'error').length,
+    unidadesACargar: nuevos.reduce((a, f) => a + f.cantidad, 0),
+  };
+  return { filas, resumen, evento, puedeImportar: resumen.conErrores === 0 && resumen.nuevos > 0 };
+}
+
+function filasDelPedido(req, res) {
+  const { productos } = req.body || {};
+  if (!Array.isArray(productos) || !productos.length) { res.status(400).json({ error: 'Se requiere un array de productos.' }); return null; }
+  if (productos.length > MAX_FILAS_IMPORTACION) { res.status(400).json({ error: `Son demasiadas filas: el máximo es ${MAX_FILAS_IMPORTACION} por importación (llegaron ${productos.length}).` }); return null; }
+  return productos;
+}
+
+// POST /api/carpa/productos/importar/validar — vista previa con errores por fila. No guarda nada.
+router.post('/productos/importar/validar', autenticar, soloCarpa, async (req, res) => {
+  try {
+    const filasIn = filasDelPedido(req, res); if (!filasIn) return;
+    const v = await validarImportacion(pool, filasIn);
+    res.json({ filas: v.filas, resumen: v.resumen, puedeImportar: v.puedeImportar, evento: v.evento });
+  } catch (err) {
+    console.error('[POST /carpa/productos/importar/validar]', err);
+    res.status(500).json({ error: 'Error interno del servidor' });
+  }
+});
+
+// POST /api/carpa/productos/importar — todo o nada: productos nuevos + carga inicial en UNA transacción.
+// Los productos que ya existen se omiten (no se pisan). Debe ir ANTES de /:id
 router.post('/productos/importar', autenticar, soloCarpa, async (req, res) => {
   try {
-    const { productos } = req.body;
-    if (!Array.isArray(productos) || !productos.length)
-      return res.status(400).json({ error: 'Se requiere un array de productos.' });
-
-    const errores = [];
-    const filas = [];
-
-    for (let i = 0; i < productos.length; i++) {
-      const p = productos[i];
-      const errs = [];
-      if (!p.nombre?.toString().trim()) errs.push('nombre requerido');
-      const precioNum = parsearPrecio(p.precio?.toString() ?? '');
-      if (precioNum === null) errs.push(`precio inválido: "${p.precio}"`);
-      if (errs.length) { errores.push({ fila: i + 1, errores: errs }); continue; }
-      filas.push({
-        nombre: p.nombre.toString().trim(),
-        categoria: p.categoria?.toString().trim() || null,
-        unidad: p.unidad?.toString().trim() || 'unidad',
-        precio: precioNum,
-        stock_minimo: parseInt(p.stock_minimo) || 0,
-      });
-    }
-
-    if (errores.length) return res.status(400).json({ error: 'Importación cancelada por errores.', errores });
+    const filasIn = filasDelPedido(req, res); if (!filasIn) return;
+    const v = await validarImportacion(pool, filasIn);
+    const conErrores = v.filas.filter(f => f.estado === 'error');
+    if (conErrores.length)
+      return res.status(400).json({ error: 'Importación cancelada por errores: no se guardó nada.', errores: conErrores.map(f => ({ fila: f.fila, errores: f.errores })) });
+    const nuevos = v.filas.filter(f => f.estado === 'ok');
+    if (!nuevos.length) return res.status(400).json({ error: 'No hay productos nuevos para importar: todos ya existen.', omitidos: v.filas.map(f => ({ fila: f.fila, nombre: f.nombre })) });
 
     const conn = await pool.getConnection();
     try {
       await conn.beginTransaction();
-      for (const p of filas) {
-        await conn.query(
-          'INSERT INTO carpa_productos (nombre, categoria, unidad, precio, stock_minimo) VALUES (?, ?, ?, ?, ?)',
-          [p.nombre, p.categoria, p.unidad, p.precio, p.stock_minimo]
+      const conCarga = nuevos.some(f => f.cantidad > 0);
+      if (conCarga) {
+        // El evento tiene que seguir activo al momento de guardar (se bloquea contra un cierre simultáneo)
+        const [[ev]] = await conn.query('SELECT id, nombre, activo FROM carpa_eventos WHERE id = ? FOR SHARE', [v.evento?.id ?? 0]);
+        if (!ev || !Number(ev.activo)) { await conn.rollback(); return res.status(409).json({ error: 'El evento se cerró mientras se importaba. No se guardó nada.', codigo: 'EVENTO_CERRADO' }); }
+      }
+      const ahora = ahoraAR();
+      let unidades = 0;
+      for (const f of nuevos) {
+        const [ins] = await conn.query(
+          'INSERT INTO carpa_productos (nombre, categoria, unidad, precio, stock_minimo, codigo_barras) VALUES (?, ?, ?, ?, ?, ?)',
+          [f.nombre, f.categoria, f.unidad, f.precio, f.stock_minimo, f.codigo_barras]
         );
+        if (f.cantidad > 0) {
+          await conn.query(
+            'INSERT INTO carpa_movimientos (evento_id, producto_id, tipo, cantidad, observacion, usuario_id, fecha) VALUES (?,?,?,?,?,?,?)',
+            [v.evento.id, ins.insertId, 'carga_inicial', f.cantidad, 'Importación de productos', req.usuario.usuarioId, ahora]
+          );
+          unidades += f.cantidad;
+        }
       }
       await conn.commit();
-      res.status(201).json({ importados: filas.length });
+      res.status(201).json({
+        importados: nuevos.length,
+        unidades_cargadas: unidades,
+        omitidos: v.filas.filter(f => f.estado === 'existe').map(f => ({ fila: f.fila, nombre: f.nombre, existente: f.existente })),
+      });
     } catch (err) {
-      await conn.rollback();
-      if (err.code === 'ER_DUP_ENTRY') return res.status(409).json({ error: 'Nombre duplicado en la importación o ya existe en la base.' });
+      await conn.rollback().catch(() => {});
+      if (err.code === 'ER_DUP_ENTRY')
+        return res.status(409).json({ error: 'Mientras se importaba, otra persona creó un producto con el mismo nombre o código. No se guardó nada: volvé a revisar el archivo.' });
       throw err;
     } finally {
       conn.release();

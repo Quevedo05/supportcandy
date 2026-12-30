@@ -152,7 +152,8 @@ Archivo `backend/routes/carpa.js`, montado en `/api/carpa`. Todas las rutas requ
 | GET | `/productos` | Productos con stock actual |
 | POST | `/productos` | Alta |
 | PATCH | `/productos/:id` | Editar o desactivar |
-| POST | `/productos/importar` | Alta de varios, todo o nada |
+| POST | `/productos/importar/validar` | Vista previa de una importación (no guarda): errores por fila, existentes, resumen |
+| POST | `/productos/importar` | Alta de varios + carga inicial en UNA transacción, todo o nada (máx. 2000 filas) |
 | GET | `/movimientos` | Historial con filtros y paginado (`?evento_id=` para uno cerrado) |
 | POST | `/movimientos` | Merma o ajuste |
 | POST | `/movimientos/lote` | Carga inicial o reposición |
@@ -191,7 +192,11 @@ Carpeta `src/modules/carpa/`, con el estilo visual del sistema. Prioridad: compu
 - Si hay evento activo: muestra el nombre del evento en un banner. El `admin` puede cerrarlo desde ese banner (confirmación requerida; al cerrar, `activo = 0`).
 - Tabla: producto, llevado, repuesto, vendido, merma, ajustes, stock actual y precio. Resaltar stock bajo.
 - **Nuevo producto:** nombre, categoría, unidad, precio, **"Avisar cuando queden"** (el antiguo stock mínimo) y **"Cantidad que llevan ahora"** (opcional). Si la cantidad es mayor que 0 se registra como carga inicial del evento activo **en la misma transacción** que el producto: o se crean los dos o ninguno (sin evento activo, con cantidad > 0, no se crea nada).
-- **Pegar desde Excel:** filas con esas columnas en ese orden, con vista previa y errores por fila antes de guardar. Aceptar `8500`, `8.500` y `8.500,50`.
+- **Importar productos** (botón en Inventario): se puede subir un `.xlsx` o `.csv` (hasta 5 MB y 2000 filas; el CSV puede ir separado por `;` o `,`, en UTF-8 o Windows-1252) o pegar filas desde Excel. Las columnas se reconocen por el encabezado, en cualquier orden. Plantilla: `public/plantilla_productos_carpa.xlsx` (copia en `docs/`), generada con `scripts/generar_plantilla_productos.mjs`.
+  - Encabezados de la plantilla: `Nombre`, `Categoría`, `Unidad`, `Precio`, `Cantidad que llevan`, `Avisar cuando queden`, `Código de barras`. Obligatorios: Nombre y Precio.
+  - Precio: `8500`, `8.500`, `8.500,50`, `8500,5`. Un código de barras que llega como número o como `7,79E+12` (Excel) da error en esa fila: la columna de la plantilla ya está en formato Texto.
+  - Vista previa con errores por fila. Si hay un solo error no se guarda nada. Los productos que ya existen (mismo nombre) se avisan y se omiten: no se pisan. "Cantidad que llevan" se registra como carga inicial del evento activo en la misma transacción.
+  - Librería: `read-excel-file` (dependencia del proyecto, se carga solo al elegir un `.xlsx`). La plantilla se genera con `write-excel-file`, que NO es dependencia.
 - **Carga inicial:** todos los productos con un campo de cantidad. Se ignoran los vacíos.
 - **Reposición:** igual, mostrando el stock actual y cómo queda. La cantidad se suma. Observación opcional.
 - **Merma / ajuste:** por producto, con observación obligatoria.
@@ -269,6 +274,7 @@ Pago: Efectivo
 - [ ] Anular una venta devuelve el stock y la resta de los totales.
 - [ ] Cambiar un precio no modifica ventas anteriores ni su reimpresión.
 - [ ] Una importación con una fila inválida no guarda ninguna.
+- [ ] Importar la plantilla descargada (y un .csv con `;` y acentos) carga productos, códigos con ceros y cantidades; una fila con `7,79E+12` se rechaza.
 - [ ] Anular una reposición ya vendida, que dejaría stock negativo, da error.
 - [ ] El comprobante sale completo en papel de 79,5 mm (72 mm imprimibles), con nombres de producto largos y sin cortar importes, y el corte parcial no pasa por encima del texto.
 - [ ] Con la impresora apagada, la venta queda guardada y después se puede reimprimir.

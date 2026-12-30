@@ -8,6 +8,7 @@ import { csvRow, descargarCSV, slugArchivo } from './csv';
 import { useEventos } from './useEventos';
 import { SelectorEvento, AvisoCerrado } from './SelectorEvento';
 import { CampoCodigoBarras, productoConCodigo } from './CampoCodigoBarras';
+import { leerArchivo, leerTexto, ErrorLectura, type FilaImport, type Lectura } from './importarProductos';
 
 const API = (import.meta.env as Record<string, string>).VITE_API_URL;
 
@@ -339,98 +340,162 @@ function ModalEditarProducto({ producto, productos, onGuardado, onClose }: { pro
   );
 }
 
-// ── Modal Importar Excel ──────────────────────────────────────────────────────
-interface FilaImport { nombre: string; categoria: string; unidad: string; precio: string; stock_minimo: string }
-interface FilaValidada extends FilaImport { precioNum: number | null; errores: string[] }
+// ── Modal Importar productos (.xlsx / .csv / pegado) ──────────────────────────
+interface FilaVista {
+  fila: number; estado: 'ok' | 'existe' | 'error'; errores: string[];
+  nombre: string; categoria: string | null; unidad: string; precio: number | null; cantidad: number; stock_minimo: number; codigo_barras: string | null;
+  existente?: { id: number; nombre: string };
+}
+interface Vista {
+  filas: FilaVista[];
+  resumen: { total: number; nuevos: number; existentes: number; conErrores: number; unidadesACargar: number };
+  puedeImportar: boolean;
+  evento: { id: number; nombre: string } | null;
+}
 
-function ModalImportarExcel({ onGuardado, onClose }: { onGuardado: () => void; onClose: () => void }) {
+function ModalImportarProductos({ onGuardado, onClose }: { onGuardado: () => void; onClose: () => void }) {
   const [texto, setTexto] = useState('');
-  const [preview, setPreview] = useState<FilaValidada[]>([]);
+  const [origen, setOrigen] = useState('');
+  const [filas, setFilas] = useState<FilaImport[] | null>(null);
+  const [avisos, setAvisos] = useState<string[]>([]);
+  const [vista, setVista] = useState<Vista | null>(null);
+  const [leyendo, setLeyendo] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [apiErr, setApiErr] = useState('');
+  const [err, setErr] = useState('');
+  const [hecho, setHecho] = useState<{ importados: number; unidades: number; omitidos: number } | null>(null);
 
-  const parsear = () => {
-    setApiErr('');
-    const lineas = texto.trim().split('\n').filter(l => l.trim());
-    const filas: FilaValidada[] = lineas.map((l, _i) => {
-      const cols = l.split('\t').map(c => c.trim());
-      const [nombre = '', categoria = '', unidad = '', precio = '', stock_minimo = ''] = cols;
-      const errs: string[] = [];
-      if (!nombre) errs.push('nombre vacío');
-      const precioNum = parsarPrecioFrontend(precio);
-      if (precioNum === null) errs.push(`precio inválido: "${precio}"`);
-      return { nombre, categoria, unidad: unidad || 'unidad', precio, stock_minimo: stock_minimo || '0', precioNum, errores: errs };
-    });
-    setPreview(filas);
-  };
+  const reiniciar = () => { setFilas(null); setVista(null); setAvisos([]); setErr(''); };
 
-  const guardar = async () => {
-    if (preview.some(f => f.errores.length)) return;
-    setSaving(true);
+  async function previsualizar(lectura: Lectura, desde: string) {
+    setLeyendo(true); setErr(''); setVista(null);
+    try {
+      setFilas(lectura.filas); setAvisos(lectura.avisos); setOrigen(desde);
+      const r = await fetch(`${API}/carpa/productos/importar/validar`, {
+        method: 'POST', headers: authHeaders(), body: JSON.stringify({ productos: lectura.filas }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) { setErr(d.error ?? 'No se pudo verificar el archivo.'); return; }
+      setVista(d as Vista);
+    } catch { setErr('No se pudo conectar con el servidor. Revisá tu conexión e intentá de nuevo.'); }
+    finally { setLeyendo(false); }
+  }
+
+  async function alElegirArchivo(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    reiniciar(); setTexto(''); setLeyendo(true);
+    try { await previsualizar(await leerArchivo(file), file.name); }
+    catch (ex) { setLeyendo(false); setErr(ex instanceof ErrorLectura ? ex.message : 'No se pudo leer el archivo.'); }
+  }
+
+  async function verificarTexto() {
+    reiniciar();
+    try { await previsualizar(leerTexto(texto), 'texto pegado'); }
+    catch (ex) { setErr(ex instanceof ErrorLectura ? ex.message : 'No se pudo leer el texto.'); }
+  }
+
+  async function guardar() {
+    if (!filas || !vista?.puedeImportar) return;
+    setSaving(true); setErr('');
     try {
       const r = await fetch(`${API}/carpa/productos/importar`, {
-        method: 'POST', headers: authHeaders(),
-        body: JSON.stringify({ productos: preview.map(f => ({ nombre: f.nombre, categoria: f.categoria, unidad: f.unidad, precio: f.precio, stock_minimo: f.stock_minimo })) }),
+        method: 'POST', headers: authHeaders(), body: JSON.stringify({ productos: filas }),
       });
-      const d = await r.json();
-      if (!r.ok) { setApiErr(d.error); return; }
-      onGuardado();
-    } finally { setSaving(false); }
-  };
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        setErr(d.error ?? 'No se pudo importar.');
+        if (Array.isArray(d.errores)) previsualizar({ filas, avisos }, origen);   // refresca la vista con los errores
+        return;
+      }
+      setHecho({ importados: d.importados, unidades: d.unidades_cargadas, omitidos: (d.omitidos ?? []).length });
+    } catch { setErr('No se pudo conectar con el servidor. No se guardó nada: revisá la conexión y probá de nuevo.'); }
+    finally { setSaving(false); }
+  }
 
-  const hayErrores = preview.some(f => f.errores.length > 0);
+  if (hecho) {
+    return (
+      <Modal title="Importar productos" onClose={() => { onGuardado(); }}>
+        <div data-testid="importacion-lista" className="text-sm text-gray-700 space-y-1 mb-4">
+          <p className="font-medium text-emerald-700">Importación lista.</p>
+          <p>{hecho.importados} producto{hecho.importados === 1 ? '' : 's'} nuevo{hecho.importados === 1 ? '' : 's'}{hecho.unidades > 0 ? `, ${hecho.unidades} unidades cargadas al evento activo` : ''}.</p>
+          {hecho.omitidos > 0 && <p className="text-amber-700">{hecho.omitidos} ya existían y no se modificaron.</p>}
+        </div>
+        <div className="flex justify-end"><button onClick={onGuardado} className="px-4 py-2 text-sm bg-emerald-600 text-white rounded-lg hover:bg-emerald-700">Cerrar</button></div>
+      </Modal>
+    );
+  }
 
+  const r = vista?.resumen;
   return (
-    <Modal title="Importar desde Excel" onClose={onClose}>
+    <Modal title="Importar productos" onClose={onClose}>
       <p className="text-sm text-gray-500 mb-3">
-        Pegá filas de Excel con columnas en este orden: <strong>nombre, categoría, unidad, precio, stock mínimo</strong>.
+        Subí un archivo <strong>.xlsx</strong> o <strong>.csv</strong>, o pegá las filas desde Excel. Solo <strong>nombre</strong> y <strong>precio</strong> son obligatorios.
+        {' '}<a href="/plantilla_productos_carpa.xlsx" download="plantilla_productos_carpa.xlsx" data-testid="descargar-plantilla" className="text-emerald-700 underline">Descargar plantilla</a>
       </p>
+      <label className="flex items-center gap-2 px-3 py-2 mb-3 border border-dashed border-gray-300 rounded-lg text-sm text-gray-600 cursor-pointer hover:bg-gray-50">
+        <Upload size={15} /> Elegir archivo (.xlsx o .csv, hasta 5 MB y 2000 filas)
+        <input data-testid="archivo-importar" type="file" accept=".xlsx,.csv,.txt,.tsv" className="hidden" onChange={alElegirArchivo} />
+      </label>
       <textarea
-        className="w-full border border-gray-300 rounded-lg p-3 text-sm font-mono h-40 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-        placeholder={"Aceite de oliva 500 ml\tAlimentos\tunidad\t8500\t0\nMiel 500 g\tDulces\tunidad\t4.500\t5"}
+        data-testid="texto-importar"
+        className="w-full border border-gray-300 rounded-lg p-3 text-sm font-mono h-28 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+        placeholder={"O pegá acá desde Excel (con la fila de encabezados):\nNombre\tCategoría\tUnidad\tPrecio\tCantidad que llevan\tAvisar cuando queden\tCódigo de barras"}
         value={texto}
-        onChange={e => { setTexto(e.target.value); setPreview([]); }}
+        onChange={e => { setTexto(e.target.value); reiniciar(); }}
       />
-      <div className="flex gap-2 my-3">
-        <button onClick={parsear} disabled={!texto.trim()} className="px-4 py-2 text-sm border border-emerald-600 text-emerald-700 rounded-lg hover:bg-emerald-50 disabled:opacity-50">
-          Verificar
+      <div className="flex gap-2 my-3 items-center">
+        <button data-testid="verificar-importar" onClick={verificarTexto} disabled={!texto.trim() || leyendo} className="px-4 py-2 text-sm border border-emerald-600 text-emerald-700 rounded-lg hover:bg-emerald-50 disabled:opacity-50">
+          Verificar texto pegado
         </button>
+        {leyendo && <Loader2 size={16} className="animate-spin text-gray-400" />}
       </div>
 
-      {preview.length > 0 && (
-        <div className="border rounded-lg overflow-hidden mb-3">
-          <table className="w-full text-xs">
-            <thead className="bg-gray-50">
-              <tr>
-                {['#', 'Nombre', 'Precio', 'Error'].map(h => (
-                  <th key={h} className="px-2 py-2 text-left font-medium text-gray-600">{h}</th>
+      {err && <p data-testid="error-importar" className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mb-3">{err}</p>}
+      {avisos.map((a, i) => <p key={i} className="text-xs text-amber-700 mb-1">{a}</p>)}
+
+      {vista && r && (
+        <>
+          <p data-testid="resumen-importar" className="text-sm text-gray-700 mb-2">
+            <strong>{origen}</strong>: {r.total} filas · <span className="text-emerald-700">{r.nuevos} nuevas</span>
+            {r.existentes > 0 && <> · <span className="text-amber-700">{r.existentes} ya existen (se omiten)</span></>}
+            {r.conErrores > 0 && <> · <span className="text-red-600">{r.conErrores} con errores</span></>}
+            {r.unidadesACargar > 0 && vista.evento && <> · se cargan {r.unidadesACargar} unidades en “{vista.evento.nombre}”</>}
+          </p>
+          {r.conErrores > 0 && <p className="text-xs text-red-600 mb-2">Corregí el archivo y volvé a subirlo: si hay errores no se guarda nada.</p>}
+          <div className="border rounded-lg overflow-auto max-h-64 mb-3">
+            <table className="w-full text-xs">
+              <thead className="bg-gray-50 sticky top-0">
+                <tr>{['Fila', 'Nombre', 'Precio', 'Cant.', 'Código', 'Estado'].map(h => <th key={h} className="px-2 py-2 text-left font-medium text-gray-600">{h}</th>)}</tr>
+              </thead>
+              <tbody>
+                {vista.filas.map(f => (
+                  <tr key={f.fila} data-testid={`fila-importar-${f.fila}`} data-estado={f.estado} className={f.estado === 'error' ? 'bg-red-50' : f.estado === 'existe' ? 'bg-amber-50' : 'bg-white'}>
+                    <td className="px-2 py-1.5 text-gray-400">{f.fila}</td>
+                    <td className="px-2 py-1.5">{f.nombre || <span className="text-gray-400 italic">vacío</span>}</td>
+                    <td className="px-2 py-1.5">{f.precio !== null ? `$${fmtPrecio(f.precio)}` : '—'}</td>
+                    <td className="px-2 py-1.5">{f.cantidad || ''}</td>
+                    <td className="px-2 py-1.5 font-mono">{f.codigo_barras ?? ''}</td>
+                    <td className="px-2 py-1.5">
+                      {f.estado === 'ok' && <span className="text-emerald-700">Nuevo</span>}
+                      {f.estado === 'existe' && <span className="text-amber-700">Ya existe: no se modifica</span>}
+                      {f.estado === 'error' && <span className="text-red-600">{f.errores.join(' ')}</span>}
+                    </td>
+                  </tr>
                 ))}
-              </tr>
-            </thead>
-            <tbody>
-              {preview.map((f, i) => (
-                <tr key={i} className={f.errores.length ? 'bg-red-50' : 'bg-white'}>
-                  <td className="px-2 py-1.5 text-gray-400">{i + 1}</td>
-                  <td className="px-2 py-1.5">{f.nombre || <span className="text-gray-400 italic">vacío</span>}</td>
-                  <td className="px-2 py-1.5">{f.precioNum !== null ? `$${fmtPrecio(f.precioNum)}` : <span className="text-red-500">{f.precio}</span>}</td>
-                  <td className="px-2 py-1.5 text-red-600">{f.errores.join(', ')}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </tbody>
+            </table>
+          </div>
+          {r.nuevos === 0 && r.conErrores === 0 && <p className="text-sm text-amber-700 mb-2">No hay productos nuevos para importar.</p>}
+        </>
       )}
 
-      {apiErr && <p className="text-sm text-red-600 mb-2">{apiErr}</p>}
-
-      {preview.length > 0 && (
-        <div className="flex gap-2 justify-end">
-          <button onClick={onClose} className="px-4 py-2 text-sm border border-gray-300 rounded-lg hover:bg-gray-50">Cancelar</button>
-          <BtnPrimary onClick={guardar} loading={saving} disabled={hayErrores}>
-            {hayErrores ? 'Corregir errores primero' : `Importar ${preview.length} productos`}
-          </BtnPrimary>
-        </div>
-      )}
+      <div className="flex gap-2 justify-end">
+        <button onClick={onClose} className="px-4 py-2 text-sm border border-gray-300 rounded-lg hover:bg-gray-50">Cancelar</button>
+        <BtnPrimary data-testid="confirmar-importar" onClick={guardar} loading={saving} disabled={!vista?.puedeImportar}>
+          {vista ? (vista.puedeImportar ? `Importar ${vista.resumen.nuevos} producto${vista.resumen.nuevos === 1 ? '' : 's'}` : 'Importar') : 'Importar'}
+        </BtnPrimary>
+      </div>
     </Modal>
   );
 }
@@ -950,7 +1015,7 @@ export function InventarioPage() {
                 <Plus size={15} /> Nuevo producto
               </button>
               <button onClick={() => setModal('importar_excel')} className="flex items-center gap-1.5 px-3 py-2 border border-gray-300 hover:bg-gray-50 text-sm rounded-lg">
-                <Upload size={15} /> Pegar desde Excel
+                <Upload size={15} /> Importar productos
               </button>
               <button onClick={() => setModal('carga_inicial')} className="flex items-center gap-1.5 px-3 py-2 border border-gray-300 hover:bg-gray-50 text-sm rounded-lg">
                 <Package size={15} /> Carga inicial
@@ -1063,7 +1128,7 @@ export function InventarioPage() {
       {modal !== null && typeof modal === 'object' && modal.tipo === 'editar_producto' && (
         <ModalEditarProducto producto={modal.producto} productos={productos} onGuardado={afterModal} onClose={() => setModal(null)} />
       )}
-      {modal === 'importar_excel' && <ModalImportarExcel onGuardado={afterModal} onClose={() => setModal(null)} />}
+      {modal === 'importar_excel' && <ModalImportarProductos onGuardado={afterModal} onClose={() => setModal(null)} />}
       {modal === 'carga_inicial' && <ModalLote tipo="carga_inicial" productos={productos} onGuardado={afterModal} onClose={() => setModal(null)} />}
       {modal === 'reposicion' && <ModalLote tipo="reposicion" productos={productos} onGuardado={afterModal} onClose={() => setModal(null)} />}
       {modal !== null && typeof modal === 'object' && modal.tipo === 'merma_ajuste' && (
