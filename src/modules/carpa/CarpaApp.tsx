@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Tent, ArrowLeft, ShoppingCart, Package, BarChart2, Loader2, Wallet, Landmark, AlertTriangle } from 'lucide-react';
+import { Tent, ArrowLeft, ShoppingCart, Package, BarChart2, Loader2, Wallet, Landmark, AlertTriangle, LogOut } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { InventarioPage } from './InventarioPage';
 import { VenderPage } from './VenderPage';
@@ -35,7 +35,7 @@ function PermisosListos({ children }: { children: React.ReactNode }) {
 function CarpaShell({ onVolver }: CarpaAppProps) {
   const { puede } = usePermisosCarpa();
   const { caja } = useCaja();
-  const { usuario } = useAuth();
+  const { usuario, logout } = useAuth();
   const [seccion, setSeccion] = useState<Seccion>('vender');
 
   const esAdmin = usuario?.rol === 'admin' || usuario?.rol === 'dev';
@@ -83,6 +83,15 @@ function CarpaShell({ onVolver }: CarpaAppProps) {
           {/* Usuario + Volver (solo admin) */}
           <div className="flex items-center gap-3">
             <span className="text-sm text-white">{usuario?.nombre}</span>
+            <button
+              onClick={logout}
+              title="Cerrar sesión"
+              data-testid="boton-salir"
+              className="flex items-center gap-2 px-4 py-2 bg-white/10 hover:bg-white/20 text-white font-medium rounded-lg transition duration-200 border border-white/20"
+            >
+              <LogOut size={18} />
+              <span>Salir</span>
+            </button>
             {esAdmin && onVolver && (
               <button
                 onClick={onVolver}
