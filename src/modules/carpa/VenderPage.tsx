@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { ShoppingCart, Trash2, Plus, Minus, Printer, X, Loader2, Ban } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { usePermisosCarpa } from './permisosCarpa';
 import type { CarpaProducto, CarpaEvento, CarpaVenta, VentaCompleta, MedioPago } from './carpa.types';
 import { MEDIO_PAGO_LABEL } from './carpa.types';
 import { ahoraAR, fmtDia, fmtFechaHora } from './fechas';
@@ -202,7 +203,11 @@ interface CartItem {
 
 export function VenderPage() {
   const { usuario } = useAuth();
-  const esAdmin = usuario?.rol === 'admin' || usuario?.rol === 'dev';
+  const { puede } = usePermisosCarpa();
+  // Anular: cualquier venta, o solo las propias del día de hoy (el backend vuelve a controlarlo)
+  const puedeAnular = (v: CarpaVenta) =>
+    puede('ventas_anular_cualquiera')
+    || (puede('ventas_anular_propias_hoy') && Number(v.usuario_id) === Number(usuario?.usuarioId) && String(v.fecha).slice(0, 10) === ahoraAR().dia);
 
   // Datos
   const [productos, setProductos] = useState<CarpaProducto[]>([]);
@@ -405,7 +410,7 @@ export function VenderPage() {
       <div className="flex flex-col items-center justify-center py-24 text-gray-400">
         <ShoppingCart size={48} className="mb-4 opacity-30" />
         <p className="text-lg font-medium">No hay evento activo</p>
-        {esAdmin
+        {puede('eventos_gestionar')
           ? <p className="text-sm mt-1">Creá un evento desde la pestaña <strong>Inventario</strong>.</p>
           : <p className="text-sm mt-1">Esperá a que el administrador cree un evento.</p>}
       </div>
@@ -610,7 +615,7 @@ export function VenderPage() {
             </div>
 
             {/* Venta anterior (opcional): la fecha queda oculta salvo que se pida */}
-            <div>
+            {puede('ventas_fecha_anterior') && <div>
               {!ventaAnterior ? (
                 <button
                   type="button"
@@ -644,7 +649,7 @@ export function VenderPage() {
                   </p>
                 </div>
               )}
-            </div>
+            </div>}
 
             {/* Opción imprimir */}
             <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
@@ -721,7 +726,7 @@ export function VenderPage() {
                             {reimprImgId === v.id ? <Loader2 size={12} className="animate-spin" /> : <Printer size={12} />}
                             Reimprimir
                           </button>
-                          {!anulada && (
+                          {!anulada && puedeAnular(v) && (
                             <button
                               onClick={() => setAnularId(v.id)}
                               className="flex items-center gap-1 text-xs text-red-500 hover:text-red-700 hover:underline"

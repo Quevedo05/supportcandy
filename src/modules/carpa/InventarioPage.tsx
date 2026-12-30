@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { Plus, Upload, Package, RotateCcw, AlertTriangle, Trash2, ChevronDown, X, Loader2, Search, Download, Pencil } from 'lucide-react';
-import { useAuth } from '../../context/AuthContext';
+import { usePermisosCarpa } from './permisosCarpa';
 import type { CarpaEvento, CarpaProducto, CarpaMovimiento, TipoMovimiento } from './carpa.types';
 import { TIPO_LABEL } from './carpa.types';
 import { fmtDia, fmtFechaHora } from './fechas';
@@ -585,6 +585,7 @@ function ModalMermaAjuste({
   onGuardado: () => void;
   onClose: () => void;
 }) {
+  const { puede } = usePermisosCarpa();
   const [form, setForm] = useState({ tipo: 'merma' as 'merma' | 'ajuste', cantidad: '', signo: '+', observacion: '' });
   const [err, setErr] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
@@ -615,13 +616,13 @@ function ModalMermaAjuste({
   };
 
   return (
-    <Modal title={`Merma / Ajuste — ${producto.nombre}`} onClose={onClose}>
+    <Modal title={`${puede('mov_ajuste') ? 'Merma / Ajuste' : 'Merma'} — ${producto.nombre}`} onClose={onClose}>
       <p className="text-sm text-gray-500 mb-4">Stock actual: <strong>{producto.stock_actual}</strong></p>
       <form onSubmit={submit}>
         <LabelInput label="Tipo">
           <select className={inputCls()} value={form.tipo} onChange={e => setForm({ ...form, tipo: e.target.value as 'merma' | 'ajuste' })}>
             <option value="merma">Merma (resta)</option>
-            <option value="ajuste">Ajuste (sumar o restar)</option>
+            {puede('mov_ajuste') && <option value="ajuste">Ajuste (sumar o restar)</option>}
           </select>
         </LabelInput>
         <div className={`grid gap-4 ${form.tipo === 'ajuste' ? 'grid-cols-2' : ''}`}>
@@ -698,6 +699,7 @@ const qsHist = (f: FiltrosHist) => {
 };
 
 function Historial({ productos }: { productos: CarpaProducto[] }) {
+  const { puede } = usePermisosCarpa();
   const { eventos, porDefecto } = useEventos();
   const [movs, setMovs] = useState<CarpaMovimiento[]>([]);
   const [total, setTotal] = useState(0);
@@ -790,7 +792,7 @@ function Historial({ productos }: { productos: CarpaProducto[] }) {
       {errorHist && <p className="text-sm text-red-600 mb-3 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{errorHist}</p>}
       {/* Filtros */}
       <div className="flex flex-wrap items-end gap-3 mb-4">
-        {eventos && eventos.length > 0 && (
+        {puede('ver_otros_eventos') && eventos && eventos.length > 0 && (
           <SelectorEvento
             eventos={eventos}
             value={filtros.evento_id ? Number(filtros.evento_id) : null}
@@ -807,15 +809,19 @@ function Historial({ productos }: { productos: CarpaProducto[] }) {
             <option key={k} value={k}>{v}</option>
           ))}
         </select>
-        <input type="date" className="px-3 py-2 border border-gray-300 rounded-lg text-sm" value={filtros.fecha_desde} onChange={e => setF('fecha_desde', e.target.value)} />
-        <span className="self-center text-gray-400 text-sm">hasta</span>
-        <input type="date" className="px-3 py-2 border border-gray-300 rounded-lg text-sm" value={filtros.fecha_hasta} onChange={e => setF('fecha_hasta', e.target.value)} />
-        <button
-          onClick={exportarCSV} disabled={!mostrado || loading || exportando}
-          className="flex items-center gap-2 px-4 py-2 border border-gray-300 hover:bg-gray-50 disabled:opacity-50 text-sm rounded-lg transition"
-        >
-          {exportando ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />} Exportar CSV
-        </button>
+        {puede('ver_otras_fechas') && (<>
+          <input type="date" className="px-3 py-2 border border-gray-300 rounded-lg text-sm" value={filtros.fecha_desde} onChange={e => setF('fecha_desde', e.target.value)} />
+          <span className="self-center text-gray-400 text-sm">hasta</span>
+          <input type="date" className="px-3 py-2 border border-gray-300 rounded-lg text-sm" value={filtros.fecha_hasta} onChange={e => setF('fecha_hasta', e.target.value)} />
+        </>)}
+        {puede('exportar') && (
+          <button
+            onClick={exportarCSV} disabled={!mostrado || loading || exportando}
+            className="flex items-center gap-2 px-4 py-2 border border-gray-300 hover:bg-gray-50 disabled:opacity-50 text-sm rounded-lg transition"
+          >
+            {exportando ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />} Exportar CSV
+          </button>
+        )}
       </div>
 
       {loading ? (
@@ -854,7 +860,7 @@ function Historial({ productos }: { productos: CarpaProducto[] }) {
                     </td>
                     <td className="px-4 py-3 text-gray-500 max-w-xs truncate">{m.observacion ?? '—'}</td>
                     <td className="px-4 py-3">
-                      {!cerrado && !m.anulado && !m.venta_id && (
+                      {puede('mov_anular') && !cerrado && !m.anulado && !m.venta_id && (
                         <button onClick={() => setAnularId(m.id)} className="text-xs text-red-500 hover:text-red-700 hover:underline">
                           Anular
                         </button>
@@ -902,8 +908,7 @@ type Modal =
   | 'editar_evento';
 
 export function InventarioPage() {
-  const { usuario } = useAuth();
-  const esAdmin = usuario?.rol === 'admin' || usuario?.rol === 'dev';
+  const { puede } = usePermisosCarpa();
 
   const [loading, setLoading] = useState(true);
   const [eventoActivo, setEventoActivo] = useState<CarpaEvento | null>(null);
@@ -949,7 +954,7 @@ export function InventarioPage() {
 
   // Sin evento activo
   if (!eventoActivo) {
-    if (esAdmin) return <CrearEventoForm onCreado={() => cargar()} />;
+    if (puede('eventos_gestionar')) return <CrearEventoForm onCreado={() => cargar()} />;
     return (
       <div className="flex flex-col items-center justify-center py-24 text-gray-400">
         <Package size={48} className="mb-4 opacity-30" />
@@ -976,7 +981,7 @@ export function InventarioPage() {
             · {fmtDia(eventoActivo.fecha_inicio)}{eventoActivo.fecha_fin ? ` al ${fmtDia(eventoActivo.fecha_fin)}` : ''}
           </span>
         </div>
-        {esAdmin && (
+        {puede('eventos_gestionar') && (
           <div className="flex items-center gap-4">
             <button onClick={() => setModal('editar_evento')} className="text-xs text-emerald-700 hover:text-emerald-900 hover:underline font-medium">
               Editar evento
@@ -1011,18 +1016,26 @@ export function InventarioPage() {
               />
             </div>
             <div className="flex gap-2 ml-auto flex-wrap">
-              <button onClick={() => setModal('nuevo_producto')} className="flex items-center gap-1.5 px-3 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-medium rounded-lg">
-                <Plus size={15} /> Nuevo producto
-              </button>
-              <button onClick={() => setModal('importar_excel')} className="flex items-center gap-1.5 px-3 py-2 border border-gray-300 hover:bg-gray-50 text-sm rounded-lg">
-                <Upload size={15} /> Importar productos
-              </button>
-              <button onClick={() => setModal('carga_inicial')} className="flex items-center gap-1.5 px-3 py-2 border border-gray-300 hover:bg-gray-50 text-sm rounded-lg">
-                <Package size={15} /> Carga inicial
-              </button>
-              <button onClick={() => setModal('reposicion')} className="flex items-center gap-1.5 px-3 py-2 border border-gray-300 hover:bg-gray-50 text-sm rounded-lg">
-                <RotateCcw size={15} /> Reposición
-              </button>
+              {puede('productos_crear') && (
+                <button onClick={() => setModal('nuevo_producto')} className="flex items-center gap-1.5 px-3 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-medium rounded-lg">
+                  <Plus size={15} /> Nuevo producto
+                </button>
+              )}
+              {puede('productos_importar') && (
+                <button onClick={() => setModal('importar_excel')} className="flex items-center gap-1.5 px-3 py-2 border border-gray-300 hover:bg-gray-50 text-sm rounded-lg">
+                  <Upload size={15} /> Importar productos
+                </button>
+              )}
+              {puede('mov_carga_inicial') && (
+                <button onClick={() => setModal('carga_inicial')} className="flex items-center gap-1.5 px-3 py-2 border border-gray-300 hover:bg-gray-50 text-sm rounded-lg">
+                  <Package size={15} /> Carga inicial
+                </button>
+              )}
+              {puede('mov_reposicion') && (
+                <button onClick={() => setModal('reposicion')} className="flex items-center gap-1.5 px-3 py-2 border border-gray-300 hover:bg-gray-50 text-sm rounded-lg">
+                  <RotateCcw size={15} /> Reposición
+                </button>
+              )}
             </div>
           </div>
 
@@ -1067,21 +1080,25 @@ export function InventarioPage() {
                       <td className="px-4 py-3 text-right font-medium">${fmtPrecio(p.precio)}</td>
                       <td className="px-4 py-3 text-center">
                         <div className="flex gap-1 justify-center">
-                          <button
-                            onClick={() => setModal({ tipo: 'editar_producto', producto: p })}
-                            title="Editar producto"
-                            className="p-1.5 text-gray-400 hover:text-emerald-700 hover:bg-emerald-50 rounded"
-                          >
-                            <Pencil size={15} />
-                          </button>
-                          <button
-                            onClick={() => setModal({ tipo: 'merma_ajuste', producto: p })}
-                            title="Merma / Ajuste"
-                            className="p-1.5 text-gray-400 hover:text-orange-600 hover:bg-orange-50 rounded"
-                          >
-                            <ChevronDown size={15} />
-                          </button>
-                          {p.activo ? (
+                          {puede('productos_editar') && (
+                            <button
+                              onClick={() => setModal({ tipo: 'editar_producto', producto: p })}
+                              title="Editar producto"
+                              className="p-1.5 text-gray-400 hover:text-emerald-700 hover:bg-emerald-50 rounded"
+                            >
+                              <Pencil size={15} />
+                            </button>
+                          )}
+                          {(puede('mov_merma') || puede('mov_ajuste')) && (
+                            <button
+                              onClick={() => setModal({ tipo: 'merma_ajuste', producto: p })}
+                              title={puede('mov_ajuste') ? 'Merma / Ajuste' : 'Merma'}
+                              className="p-1.5 text-gray-400 hover:text-orange-600 hover:bg-orange-50 rounded"
+                            >
+                              <ChevronDown size={15} />
+                            </button>
+                          )}
+                          {puede('productos_editar') && (p.activo ? (
                             <button
                               onClick={async () => {
                                 await fetch(`${API}/carpa/productos/${p.id}`, {
@@ -1109,7 +1126,7 @@ export function InventarioPage() {
                             >
                               ↩
                             </button>
-                          )}
+                          ))}
                         </div>
                       </td>
                     </tr>

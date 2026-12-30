@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { Tent, ArrowLeft, ShoppingCart, Package, BarChart2 } from 'lucide-react';
+import { Tent, ArrowLeft, ShoppingCart, Package, BarChart2, Loader2 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { InventarioPage } from './InventarioPage';
 import { VenderPage } from './VenderPage';
 import { ResumenPage } from './ResumenPage';
+import { PermisosCarpaProvider, usePermisosCarpa } from './permisosCarpa';
 
 type Seccion = 'vender' | 'inventario' | 'resumen';
 
@@ -12,7 +13,16 @@ interface CarpaAppProps {
   onVolver?: () => void;
 }
 
-export function CarpaApp({ onVolver }: CarpaAppProps) {
+export function CarpaApp(props: CarpaAppProps) {
+  return (
+    <PermisosCarpaProvider>
+      <CarpaShell {...props} />
+    </PermisosCarpaProvider>
+  );
+}
+
+function CarpaShell({ onVolver }: CarpaAppProps) {
+  const { cargado } = usePermisosCarpa();
   const { usuario } = useAuth();
   const [seccion, setSeccion] = useState<Seccion>('vender');
 
@@ -74,9 +84,10 @@ export function CarpaApp({ onVolver }: CarpaAppProps) {
 
       {/* Contenido */}
       <main className="flex-1 p-6 overflow-auto">
-        {seccion === 'inventario' && <InventarioPage />}
-        {seccion === 'vender' && <VenderPage />}
-        {seccion === 'resumen' && <ResumenPage />}
+        {!cargado && <div className="flex justify-center py-24"><Loader2 className="animate-spin text-emerald-600" size={32} /></div>}
+        {cargado && seccion === 'inventario' && <InventarioPage />}
+        {cargado && seccion === 'vender' && <VenderPage />}
+        {cargado && seccion === 'resumen' && <ResumenPage />}
       </main>
     </div>
   );

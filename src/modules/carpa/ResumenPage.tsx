@@ -6,6 +6,7 @@ import { ahoraAR } from './fechas';
 import { csvRow, descargarCSV, slugArchivo } from './csv';
 import { useEventos } from './useEventos';
 import { SelectorEvento, AvisoCerrado } from './SelectorEvento';
+import { usePermisosCarpa } from './permisosCarpa';
 
 const API = (import.meta.env as Record<string, string>).VITE_API_URL;
 
@@ -77,9 +78,11 @@ interface Cargado extends Consulta { evento: CarpaEvento; resumen: ResumenData; 
 export function ResumenPage() {
   const hoy = ahoraAR().dia;   // día de Argentina (no el UTC de toISOString)
   const { eventos, error: errorEventos, porDefecto } = useEventos();
+  const { puede } = usePermisosCarpa();
+  const soloHoy = !puede('resumen_completo');   // Resumen solo de hoy, sin elegir evento ni fechas
 
   const [eventoId, setEventoId] = useState<number | null>(null);
-  const [desde, setDesde]       = useState(hoy.slice(0, 7) + '-01');
+  const [desde, setDesde]       = useState(soloHoy ? hoy : hoy.slice(0, 7) + '-01');
   const [hasta, setHasta]       = useState(hoy);
   const [cargado, setCargado]   = useState<Cargado | null>(null);
   const [loading, setLoading]   = useState(false);
@@ -185,8 +188,9 @@ export function ResumenPage() {
       {errorEventos && <p className="text-sm text-red-600 mb-4 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{errorEventos}</p>}
       {cerrado && eventoSel && <AvisoCerrado nombre={eventoSel.nombre} />}
       <div className="flex flex-wrap items-end gap-3 mb-6">
-        {eventos && eventos.length > 0 && <SelectorEvento eventos={eventos} value={eventoId} onChange={elegirEvento} />}
-        <div>
+        {puede('ver_otros_eventos') && eventos && eventos.length > 0 && <SelectorEvento eventos={eventos} value={eventoId} onChange={elegirEvento} />}
+        {soloHoy && <p className="self-center text-sm text-gray-600 font-medium">Resumen de hoy ({fmtFecha(hoy)})</p>}
+        {!soloHoy && <><div>
           <label className="block text-xs text-gray-500 mb-1">Desde</label>
           <input
             type="date" value={desde} onChange={e => setDesde(e.target.value)}
@@ -199,7 +203,7 @@ export function ResumenPage() {
             type="date" value={hasta} onChange={e => setHasta(e.target.value)}
             className="px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
           />
-        </div>
+        </div></>}
         <button
           onClick={() => cargar()} disabled={loading || eventoId === null}
           className="flex items-center gap-2 px-4 py-2 bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-sm font-medium rounded-lg transition"
@@ -207,7 +211,7 @@ export function ResumenPage() {
           {loading ? <Loader2 size={14} className="animate-spin" /> : <TrendingUp size={14} />}
           Consultar
         </button>
-        {data !== null && (
+        {data !== null && puede('exportar') && (
           <button
             onClick={exportarCSV} disabled={loading}
             className="flex items-center gap-2 px-4 py-2 border border-gray-300 hover:bg-gray-50 disabled:opacity-50 text-sm rounded-lg transition"

@@ -2,6 +2,7 @@
 const express = require('express');
 const { autenticar } = require('../middleware/auth');
 const { pool } = require('../db/connection');
+const { requierePermiso, tiene, respuestaDenegada, mapaDePermisos } = require('../middleware/permisosCarpa');
 
 const router = express.Router();
 
@@ -13,11 +14,23 @@ function soloCarpa(req, res, next) {
   return res.status(403).json({ error: 'Acceso denegado. Módulo incorrecto.', codigo: 'MODULO_INCORRECTO' });
 }
 
-function soloAdminCarpa(req, res, next) {
-  const { rol } = req.usuario;
-  if (rol === 'admin' || rol === 'dev') return next();
-  return res.status(403).json({ error: 'Se requiere rol de administrador.', codigo: 'PERMISO_INSUFICIENTE' });
+// Lecturas con alcance limitado: sin permiso 'ver_otros_eventos' solo se ve el evento activo y sin
+// 'ver_otras_fechas' solo el día de hoy. Responde 403 y devuelve true si el pedido sale de ese alcance.
+async function fueraDeAlcance(req, res, { fechas = [] } = {}) {
+  if (!tiene(req, 'ver_otros_eventos')) {
+    const raw = req.query.evento_id;
+    if (raw !== undefined && raw !== '') {
+      const [[act]] = await pool.query('SELECT id FROM carpa_eventos WHERE activo = 1 ORDER BY id DESC LIMIT 1');
+      if (!act || String(act.id) !== String(raw)) { respuestaDenegada(res, 'ver_otros_eventos'); return true; }
+    }
+  }
+  if (!tiene(req, 'ver_otras_fechas')) {
+    const hoy = ahoraAR().slice(0, 10);
+    for (const f of fechas) if (f !== undefined && f !== '' && String(f).slice(0, 10) !== hoy) { respuestaDenegada(res, 'ver_otras_fechas'); return true; }
+  }
+  return false;
 }
+const soloHoy = (req) => !tiene(req, 'ver_otras_fechas');
 
 // ── Helper: parsear precio argentino ─────────────────────────────────────────
 // Acepta: "8500", "8.500" (miles con punto), "8.500,50" (europeo), "8500.50" (anglosajón)
@@ -167,12 +180,18 @@ router.get('/ping', autenticar, soloCarpa, (_req, res) => {
   res.json({ ok: true, modulo: 'carpa' });
 });
 
+// Permisos del usuario actual (los define middleware/permisosCarpa.js; el frontend solo los refleja)
+router.get('/permisos', autenticar, soloCarpa, (req, res) => {
+  res.json({ rol: req.usuario.rol, permisos: mapaDePermisos(req.usuario.rol) });
+});
+
 // ═══════════════════════════════════════════════════════════════════════════════
 // EVENTOS
 // ═══════════════════════════════════════════════════════════════════════════════
-router.get('/eventos', autenticar, soloCarpa, async (_req, res) => {
+router.get('/eventos', autenticar, soloCarpa, async (req, res) => {
   try {
-    const [rows] = await pool.query('SELECT * FROM carpa_eventos ORDER BY id DESC');
+    // sin 'ver_otros_eventos' solo se devuelve el evento activo
+    const [rows] = await pool.query(`SELECT * FROM carpa_eventos ${tiene(req, 'ver_otros_eventos') ? '' : 'WHERE activo = 1'} ORDER BY id DESC`);
     res.json({ eventos: rows.map(normEvento) });
   } catch (err) {
     console.error('[GET /carpa/eventos]', err);
@@ -180,7 +199,7 @@ router.get('/eventos', autenticar, soloCarpa, async (_req, res) => {
   }
 });
 
-router.post('/eventos', autenticar, soloCarpa, soloAdminCarpa, async (req, res) => {
+router.post('/eventos', autenticar, soloCarpa, requierePermiso('eventos_gestionar'), async (req, res) => {
   try {
     const { nombre, lugar, fecha_inicio, fecha_fin } = req.body;
     if (!nombre?.trim()) return res.status(400).json({ error: 'El nombre es requerido.' });
@@ -202,7 +221,7 @@ router.post('/eventos', autenticar, soloCarpa, soloAdminCarpa, async (req, res) 
   }
 });
 
-router.patch('/eventos/:id', autenticar, soloCarpa, soloAdminCarpa, async (req, res) => {
+router.patch('/eventos/:id', autenticar, soloCarpa, requierePermiso('eventos_gestionar'), async (req, res) => {
   try {
     const { id } = req.params;
     const [[ev]] = await pool.query('SELECT * FROM carpa_eventos WHERE id = ?', [id]);
@@ -262,7 +281,7 @@ router.patch('/eventos/:id', autenticar, soloCarpa, soloAdminCarpa, async (req, 
 // ═══════════════════════════════════════════════════════════════════════════════
 // PRODUCTOS
 // ═══════════════════════════════════════════════════════════════════════════════
-router.get('/productos', autenticar, soloCarpa, async (_req, res) => {
+router.get('/productos', autenticar, soloCarpa, requierePermiso('productos_ver'), async (_req, res) => {
   try {
     const [[ev]] = await pool.query('SELECT id FROM carpa_eventos WHERE activo = 1 LIMIT 1');
     const eventoId = ev?.id ?? null;
@@ -288,7 +307,7 @@ router.get('/productos', autenticar, soloCarpa, async (_req, res) => {
   }
 });
 
-router.post('/productos', autenticar, soloCarpa, async (req, res) => {
+router.post('/productos', autenticar, soloCarpa, requierePermiso('productos_crear'), async (req, res) => {
   try {
     const { nombre, categoria, unidad, precio, stock_minimo, cantidad_inicial } = req.body;
     if (!nombre?.trim()) return res.status(400).json({ error: 'El nombre es requerido.' });
@@ -345,7 +364,7 @@ router.post('/productos', autenticar, soloCarpa, async (req, res) => {
   }
 });
 
-router.patch('/productos/:id', autenticar, soloCarpa, async (req, res) => {
+router.patch('/productos/:id', autenticar, soloCarpa, requierePermiso('productos_editar'), async (req, res) => {
   try {
     const { id } = req.params;
     const [[p]] = await pool.query('SELECT * FROM carpa_productos WHERE id = ?', [id]);
@@ -512,7 +531,7 @@ function filasDelPedido(req, res) {
 }
 
 // POST /api/carpa/productos/importar/validar — vista previa con errores por fila. No guarda nada.
-router.post('/productos/importar/validar', autenticar, soloCarpa, async (req, res) => {
+router.post('/productos/importar/validar', autenticar, soloCarpa, requierePermiso('productos_importar'), async (req, res) => {
   try {
     const filasIn = filasDelPedido(req, res); if (!filasIn) return;
     const v = await validarImportacion(pool, filasIn);
@@ -525,7 +544,7 @@ router.post('/productos/importar/validar', autenticar, soloCarpa, async (req, re
 
 // POST /api/carpa/productos/importar — todo o nada: productos nuevos + carga inicial en UNA transacción.
 // Los productos que ya existen se omiten (no se pisan). Debe ir ANTES de /:id
-router.post('/productos/importar', autenticar, soloCarpa, async (req, res) => {
+router.post('/productos/importar', autenticar, soloCarpa, requierePermiso('productos_importar'), async (req, res) => {
   try {
     const filasIn = filasDelPedido(req, res); if (!filasIn) return;
     const v = await validarImportacion(pool, filasIn);
@@ -582,8 +601,9 @@ router.post('/productos/importar', autenticar, soloCarpa, async (req, res) => {
 // ═══════════════════════════════════════════════════════════════════════════════
 // MOVIMIENTOS
 // ═══════════════════════════════════════════════════════════════════════════════
-router.get('/movimientos', autenticar, soloCarpa, async (req, res) => {
+router.get('/movimientos', autenticar, soloCarpa, requierePermiso('productos_ver'), async (req, res) => {
   try {
+    if (await fueraDeAlcance(req, res, { fechas: [req.query.fecha_desde, req.query.fecha_hasta] })) return;
     const { ev, fin } = await eventoDeLectura(req, res);
     if (fin) return;
     if (!ev) return res.json({ movimientos: [], total: 0, evento: null });
@@ -594,8 +614,13 @@ router.get('/movimientos', autenticar, soloCarpa, async (req, res) => {
 
     if (producto_id) { cond.push('m.producto_id = ?'); params.push(producto_id); }
     if (tipo) { cond.push('m.tipo = ?'); params.push(tipo); }
-    if (fecha_desde) { cond.push('m.fecha >= ?'); params.push(fecha_desde); }
-    if (fecha_hasta) { cond.push('m.fecha <= ?'); params.push(fecha_hasta + ' 23:59:59'); }
+    if (soloHoy(req)) {   // sin 'ver_otras_fechas': solo los movimientos de hoy
+      const hoy = ahoraAR().slice(0, 10);
+      cond.push('m.fecha >= ?', 'm.fecha <= ?'); params.push(`${hoy} 00:00:00`, `${hoy} 23:59:59`);
+    } else {
+      if (fecha_desde) { cond.push('m.fecha >= ?'); params.push(fecha_desde); }
+      if (fecha_hasta) { cond.push('m.fecha <= ?'); params.push(fecha_hasta + ' 23:59:59'); }
+    }
 
     const where = cond.join(' AND ');
     const offset = (parseInt(page) - 1) * parseInt(limit);
@@ -620,6 +645,10 @@ router.get('/movimientos', autenticar, soloCarpa, async (req, res) => {
 // POST /movimientos — merma o ajuste (un solo producto)
 router.post('/movimientos', autenticar, soloCarpa, async (req, res) => {
   try {
+    // permiso según el tipo: merma → mov_merma, ajuste → mov_ajuste
+    const permTipo = { merma: 'mov_merma', ajuste: 'mov_ajuste' }[req.body?.tipo];
+    if (permTipo && !tiene(req, permTipo)) return respuestaDenegada(res, permTipo);
+    if (!permTipo && !tiene(req, 'mov_ajuste') && !tiene(req, 'mov_merma')) return respuestaDenegada(res, 'mov_merma');
     const ev = await eventoActivoParaEscribir(req, res);
     if (!ev) return;
 
@@ -676,6 +705,9 @@ router.post('/movimientos', autenticar, soloCarpa, async (req, res) => {
 // POST /movimientos/lote — carga inicial o reposición (múltiples productos)
 router.post('/movimientos/lote', autenticar, soloCarpa, async (req, res) => {
   try {
+    const permLote = { reposicion: 'mov_reposicion', carga_inicial: 'mov_carga_inicial' }[req.body?.tipo];
+    if (permLote && !tiene(req, permLote)) return respuestaDenegada(res, permLote);
+    if (!permLote && !tiene(req, 'mov_reposicion') && !tiene(req, 'mov_carga_inicial')) return respuestaDenegada(res, 'mov_reposicion');
     const ev = await eventoActivoParaEscribir(req, res);
     if (!ev) return;
 
@@ -717,7 +749,7 @@ router.post('/movimientos/lote', autenticar, soloCarpa, async (req, res) => {
 });
 
 // POST /movimientos/:id/anular
-router.post('/movimientos/:id/anular', autenticar, soloCarpa, async (req, res) => {
+router.post('/movimientos/:id/anular', autenticar, soloCarpa, requierePermiso('mov_anular'), async (req, res) => {
   try {
     const { id } = req.params;
     const { motivo } = req.body;
@@ -800,8 +832,9 @@ async function buildVentaResponse(ventaId) {
 }
 
 // GET /ventas — lista ventas del evento activo
-router.get('/ventas', autenticar, soloCarpa, async (req, res) => {
+router.get('/ventas', autenticar, soloCarpa, requierePermiso('ventas_reimprimir'), async (req, res) => {
   try {
+    if (await fueraDeAlcance(req, res)) return;
     const { ev, fin } = await eventoDeLectura(req, res);
     if (fin) return;
     if (!ev) return res.json({ ventas: [], total: 0, evento: null });
@@ -809,12 +842,16 @@ router.get('/ventas', autenticar, soloCarpa, async (req, res) => {
     const { page = 1, limit = 20 } = req.query;
     const offset = (parseInt(page) - 1) * parseInt(limit);
 
+    // sin 'ver_otras_fechas': solo las ventas de hoy
+    const hoy = ahoraAR().slice(0, 10);
+    const filtroHoy = soloHoy(req) ? ' AND fecha >= ? AND fecha <= ?' : '';
+    const pHoy = soloHoy(req) ? [`${hoy} 00:00:00`, `${hoy} 23:59:59`] : [];
     const [[{ total }]] = await pool.query(
-      'SELECT COUNT(*) AS total FROM carpa_ventas WHERE evento_id = ?', [ev.id]
+      `SELECT COUNT(*) AS total FROM carpa_ventas WHERE evento_id = ?${filtroHoy}`, [ev.id, ...pHoy]
     );
     const [ventas] = await pool.query(
-      'SELECT * FROM carpa_ventas WHERE evento_id = ? ORDER BY fecha DESC, id DESC LIMIT ? OFFSET ?',
-      [ev.id, parseInt(limit), offset]
+      `SELECT * FROM carpa_ventas WHERE evento_id = ?${filtroHoy} ORDER BY fecha DESC, id DESC LIMIT ? OFFSET ?`,
+      [ev.id, ...pHoy, parseInt(limit), offset]
     );
     res.json({
       ventas: ventas.map(v => ({ ...v, total: Number(v.total) })),
@@ -828,11 +865,13 @@ router.get('/ventas', autenticar, soloCarpa, async (req, res) => {
 });
 
 // GET /ventas/:id — detalle para reimprimir
-router.get('/ventas/:id', autenticar, soloCarpa, async (req, res) => {
+router.get('/ventas/:id', autenticar, soloCarpa, requierePermiso('ventas_reimprimir'), async (req, res) => {
   try {
     const { id } = req.params;
-    const [[v]] = await pool.query('SELECT id FROM carpa_ventas WHERE id = ?', [id]);
+    const [[v]] = await pool.query("SELECT v.id, v.evento_id, DATE_FORMAT(v.fecha, '%Y-%m-%d') AS dia, e.activo FROM carpa_ventas v JOIN carpa_eventos e ON e.id = v.evento_id WHERE v.id = ?", [id]);
     if (!v) return res.status(404).json({ error: 'Venta no encontrada.' });
+    if (!tiene(req, 'ver_otros_eventos') && !Number(v.activo)) return respuestaDenegada(res, 'ver_otros_eventos');
+    if (soloHoy(req) && v.dia !== ahoraAR().slice(0, 10)) return respuestaDenegada(res, 'ver_otras_fechas');
     res.json(await buildVentaResponse(Number(id)));
   } catch (err) {
     console.error('[GET /carpa/ventas/:id]', err);
@@ -841,8 +880,13 @@ router.get('/ventas/:id', autenticar, soloCarpa, async (req, res) => {
 });
 
 // POST /ventas — registrar venta
-router.post('/ventas', autenticar, soloCarpa, async (req, res) => {
+router.post('/ventas', autenticar, soloCarpa, requierePermiso('ventas_crear'), async (req, res) => {
   try {
+    // cargar una venta con fecha distinta de hoy ("venta anterior") requiere permiso propio
+    if (req.body?.fecha && !tiene(req, 'ventas_fecha_anterior')) {
+      const w = paredDeEntrada(req.body.fecha);
+      if (!w || w.slice(0, 10) !== ahoraAR().slice(0, 10)) return respuestaDenegada(res, 'ventas_fecha_anterior');
+    }
     const evRaw = await eventoActivoParaEscribir(req, res);
     if (!evRaw) return;
     const ev = normEvento(evRaw);
@@ -1006,8 +1050,21 @@ router.post('/ventas/:id/anular', autenticar, soloCarpa, async (req, res) => {
     try {
       await conn.beginTransaction();
 
-      const [[venta]] = await conn.query('SELECT * FROM carpa_ventas WHERE id = ? FOR UPDATE', [id]);
+      const [[venta]] = await conn.query("SELECT *, DATE_FORMAT(fecha, '%Y-%m-%d') AS dia FROM carpa_ventas WHERE id = ? FOR UPDATE", [id]);
       if (!venta) { await conn.rollback(); return res.status(404).json({ error: 'Venta no encontrada.' }); }
+      if (!tiene(req, 'ventas_anular_cualquiera')) {
+        // solo SUS ventas y solo del día de hoy (hora Argentina)
+        const propiaHoy = tiene(req, 'ventas_anular_propias_hoy')
+          && Number(venta.usuario_id) === Number(req.usuario.usuarioId)
+          && venta.dia === ahoraAR().slice(0, 10);
+        if (!propiaHoy) {
+          await conn.rollback();
+          return res.status(403).json({
+            error: 'Solo podés anular tus propias ventas del día de hoy.',
+            codigo: 'PERMISO_INSUFICIENTE', permiso: 'ventas_anular_propias_hoy',
+          });
+        }
+      }
       const cerrado = await eventoCerradoDe(conn, venta.evento_id);
       if (cerrado) { await conn.rollback(); return resCerrado(res, cerrado); }
       if (Number(venta.anulada)) { await conn.rollback(); return res.status(400).json({ error: 'La venta ya está anulada.' }); }
@@ -1041,11 +1098,15 @@ router.post('/ventas/:id/anular', autenticar, soloCarpa, async (req, res) => {
 // ═══════════════════════════════════════════════════════════════════════════════
 router.get('/resumen', autenticar, soloCarpa, async (req, res) => {
   try {
+    if (!tiene(req, 'resumen_completo') && !tiene(req, 'resumen_hoy')) return respuestaDenegada(res, 'resumen_hoy');
+    if (await fueraDeAlcance(req, res, { fechas: [req.query.fecha_desde, req.query.fecha_hasta] })) return;
     const { ev, fin } = await eventoDeLectura(req, res);
     if (fin) return;
     if (!ev) return res.json({ resumen: null });
 
-    const { fecha_desde, fecha_hasta } = req.query;
+    let { fecha_desde, fecha_hasta } = req.query;
+    // Sin 'resumen_completo' el Resumen es SIEMPRE el de hoy, aunque no se pida ninguna fecha
+    if (!tiene(req, 'resumen_completo')) { fecha_desde = fecha_hasta = ahoraAR().slice(0, 10); }
 
     const filters = ['v.evento_id = ?', 'v.anulada = 0'];
     const params  = [ev.id];

@@ -282,3 +282,19 @@ Pago: Efectivo
 - [ ] Un usuario de SAVEAN no accede a `/api/carpa`.
 - [ ] Tickets, SAVEAN, comité y revisor funcionan igual que antes.
 - [ ] `npm run build` termina sin errores.
+
+## Permisos por rol
+
+Los permisos se definen en **un solo archivo**: `backend/middleware/permisosCarpa.js`. El backend los aplica en cada endpoint (403 `PERMISO_INSUFICIENTE`) y el frontend los lee de `GET /api/carpa/permisos` solo para mostrar u ocultar botones.
+
+| Acción | admin / dev | operativo |
+|---|---|---|
+| Vender, reimprimir, ver productos y stock | sí | sí |
+| Cargar reposición y merma | sí | sí |
+| Anular ventas | cualquiera | solo las propias del día de hoy (hora Argentina), con motivo |
+| Resumen | cualquier fecha/evento, exporta CSV | solo hoy, sin exportar |
+| Crear/editar/desactivar/importar productos, precios | sí | no |
+| Carga inicial, ajustes, anular movimientos | sí | no |
+| Otros eventos o fechas, crear/editar/cerrar eventos, venta con fecha anterior | sí | no |
+
+Cualquier otro rol que entre al módulo recibe los permisos del operativo. Prueba: `node --test backend/tests/carpa_permisos.test.js`.
