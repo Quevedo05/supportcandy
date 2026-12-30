@@ -6,15 +6,22 @@
 # Qué hace, en orden (si algo falla frena y NO cambia la web):
 #   1. Controla rama, estado del repo y variables VITE.
 #   2. Muestra los commits que suben y pide confirmación.
-#   3. Frena si cambia la base de datos o package.json / package-lock.json / vite.config.ts.
+#   3. Frena si cambia la base de datos (salvo --acepto-cambio-de-base), el package.json del backend
+#      o vite.config. Si cambia el package.json / package-lock.json de la RAÍZ (librerías del frontend)
+#      pide una confirmación aparte: respalda el package-lock.json local, restaura SOLO ese archivo
+#      para que el pull no choque y corre `npm ci` en la raíz antes del build.
 #   4. Respalda (hash actual, cambios locales, dist/) en /var/backups.
 #   5. Restaura SOLO los dos tsbuildinfo y hace `git pull --ff-only`.
 #   6. Compila en dist_nuevo y controla URL de producción, localhost y permisos de Apache.
 #   7. `pm2 reload` y controla /api/health por la URL pública.
-#   8. Recién ahí cambia dist (guardando la anterior) y controla el bundle servido.
+#   8. Copia a dist_nuevo/assets los archivos de la versión anterior que falten (para que quien
+#      tiene el sistema abierto no se rompa) y recién ahí cambia dist (guardando la anterior).
 #
-# Reglas: nunca limpia el árbol de trabajo, nunca toca backend/uploads, nunca usa
-# npm install / npm ci, nunca fuerza nada, nunca reinicia Apache.
+# Antes de empezar frena (sin tocar nada) si ya existen dist_viejo o dist_fallido, o si PM2 no se
+# puede leer o no tiene todas las instancias online.
+#
+# Reglas: nunca limpia el árbol de trabajo, nunca toca backend/uploads ni backend/node_modules,
+# `npm ci` solo en la raíz y solo con confirmación, nunca fuerza nada, nunca reinicia Apache.
 #
 # Opciones:  --acepto-cambio-de-base   sigue aunque cambie la base (pide escribir una frase).
 #            Las tablas que crea runMigrations() al reiniciar entran en este caso.
@@ -44,7 +51,7 @@ main() {
   for arg in "$@"; do
     case "$arg" in
       --acepto-cambio-de-base) ACEPTO_BASE=1 ;;
-      -h|--help) sed -n '2,24p' "$0" 2>/dev/null; return 0 ;;
+      -h|--help) sed -n '2,32p' "$0" 2>/dev/null; return 0 ;;
       *) echo "Opción desconocida: $arg" >&2; return 2 ;;
     esac
   done
@@ -53,6 +60,7 @@ main() {
   local ETAPA="previa"        # previa | pull | build | pm2 | swap
   local HASH_PREVIO="" BK="" TS=""
   local DIST_VIEJO_EXISTE=0
+  local DEPS_RAIZ=0           # 1 = cambian package.json/package-lock.json de la raíz (hace falta npm ci)
 
   # ── utilidades ──────────────────────────────────────────────────────────────
   say()  { printf '\n\033[1m== %s\033[0m\n' "$*"; }
@@ -85,6 +93,10 @@ main() {
       echo "  sudo git rev-parse HEAD                   # debe ser exactamente $HASH_PREVIO"
       echo "  sudo git apply $BK/cambios_locales.patch  # devuelve package-lock y tsbuildinfo locales"
       echo "  sudo rm -rf $DIR/dist_nuevo               # restos de esta corrida (carpeta propia del deploy)"
+      if [ "$DEPS_RAIZ" -eq 1 ]; then
+        echo "  cd $DIR && sudo npm ci                    # vuelve las librerías del frontend a las del commit anterior (solo la raíz)"
+        echo "  (package-lock.json local original: $BK/package-lock.json; ya vuelve con el git apply de arriba)"
+      fi
       if [ "$ETAPA" = pm2 ] || [ "$ETAPA" = swap ]; then
         echo "  sudo pm2 restart $APP_PM2                  # todas las instancias al código anterior"
         echo "  curl -s $URL/api/health"
@@ -182,6 +194,15 @@ $(printf '%s\n' "$apuntan_mal" | sed 's/^/     /')" ; return 1
   HASH_PREVIO=$(g rev-parse HEAD) || { fallar "No se pudo leer HEAD."; return 1; }
   info "Rama main, commit actual (anotarlo): $HASH_PREVIO"
 
+  # dist_viejo / dist_fallido son de una corrida anterior que no terminó bien: con ellas ahí,
+  # `mv dist dist_viejo` metería dist adentro de la carpeta y el rollback automático restauraría mal.
+  local previo
+  for previo in dist_viejo dist_fallido; do
+    if [ -e "$DIR/$previo" ]; then
+      fallar "Ya existe $DIR/$previo (quedó de una corrida anterior). No se borra nada: revisar a mano (¿es la web buena o la fallida?), moverla o borrarla, y repetir."; return 1
+    fi
+  done
+
   if [ -d "$DIR/dist_nuevo" ]; then
     warn "Quedó un dist_nuevo de una corrida anterior (carpeta propia de este script): se borra."
     $SUDO rm -rf "$DIR/dist_nuevo" || { fallar "No se pudo borrar dist_nuevo."; return 1; }
@@ -197,7 +218,14 @@ $(printf '%s\n' "$raro" | sed 's/^/     /')"; return 1
 
   controlar_vite || return 1
 
-  info "Estado de PM2 antes del deploy: $(pm2_estado 2>/dev/null || echo '?') (online total)"
+  local est0 online0 total0
+  est0=$(pm2_estado 2>/dev/null) || est0="0 0"
+  online0=${est0% *}; total0=${est0#* }
+  case "$online0$total0" in (*[!0-9]*|"") online0=0; total0=0 ;; esac
+  info "Estado de PM2 antes del deploy: $online0 de $total0 instancia(s) online."
+  if [ "$total0" -lt 1 ] || [ "$online0" != "$total0" ]; then
+    fallar "PM2 no está sano: no se pudieron leer las instancias de $APP_PM2 o no están todas online ($online0 de $total0). Se frena antes del pull; no se cambió nada. Revisar: sudo pm2 list"; return 1
+  fi
 
   # ── 1. Qué sube ─────────────────────────────────────────────────────────────
   say "1. Commits que suben"
@@ -219,13 +247,24 @@ $(printf '%s\n' "$raro" | sed 's/^/     /')"; return 1
 
   # ── 2. Cosas que frenan el deploy ───────────────────────────────────────────
   say "2. Controles de base de datos y dependencias"
-  local deps
-  deps=$(g diff --name-only HEAD origin/main -- package.json package-lock.json backend/package.json backend/package-lock.json vite.config.ts vite.config.js)
+  local deps deps_raiz
+  deps=$(g diff --name-only HEAD origin/main -- backend/package.json backend/package-lock.json vite.config.ts vite.config.js)
   if [ -n "$deps" ]; then
-    fallar "Cambian dependencias o la config de build. Este script no corre npm install/ci; se hace a mano:
+    fallar "Cambian dependencias del backend o la config de build. Este script no los instala; se hace a mano:
 $(printf '%s\n' "$deps" | sed 's/^/     /')"; return 1
   fi
-  info "package.json, package-lock.json y vite.config sin cambios."
+  deps_raiz=$(g diff --name-only HEAD origin/main -- package.json package-lock.json)
+  if [ -n "$deps_raiz" ]; then
+    DEPS_RAIZ=1
+    warn "Cambian las librerías del frontend (raíz):"
+    printf '%s\n' "$deps_raiz" | sed 's/^/     /'
+    info "Se hará, en este orden: respaldo del package-lock.json local, restaurar SOLO ese archivo (si no, el pull choca"
+    info "con tus cambios locales), pull, y 'npm ci' en la raíz antes del build. No se toca backend/node_modules."
+    confirmar "Escribí exactamente «instalar dependencias» para permitir el npm ci:" "instalar dependencias" \
+      || { fallar "No se confirmó la instalación de dependencias."; return 1; }
+  else
+    info "package.json, package-lock.json y vite.config sin cambios."
+  fi
 
   local base
   base=$( { g diff --name-only HEAD origin/main -- 'backend/db' '*.sql' | sed 's/^/archivo de base: /'
@@ -270,6 +309,12 @@ $(printf '%s\n' "$deps" | sed 's/^/     /')"; return 1
   say "4. Traer el código (git pull --ff-only)"
   ETAPA="pull"
   g checkout -- tsconfig.tsbuildinfo tsconfig.node.tsbuildinfo || { ETAPA="previa"; fallar "No se pudieron restaurar los dos tsbuildinfo."; return 1; }
+  if [ "$DEPS_RAIZ" -eq 1 ] && [ -n "$(g status --short -- package-lock.json)" ]; then
+    # El respaldo ya está en $BK/package-lock.json y dentro de cambios_locales.patch
+    [ -s "$BK/package-lock.json" ] || { ETAPA="previa"; fallar "No existe el respaldo $BK/package-lock.json: no se restaura el package-lock.json local."; return 1; }
+    g checkout -- package-lock.json || { ETAPA="previa"; fallar "No se pudo restaurar package-lock.json."; return 1; }
+    info "package-lock.json local restaurado (respaldo en $BK/package-lock.json). Solo ese archivo."
+  fi
   g pull --ff-only origin main || { fallar "git pull --ff-only falló (no se forzó nada)."; return 1; }
   local hash_nuevo
   hash_nuevo=$(g rev-parse HEAD)
@@ -280,6 +325,10 @@ $(printf '%s\n' "$deps" | sed 's/^/     /')"; return 1
   # ── 5. Build en dist_nuevo ──────────────────────────────────────────────────
   say "5. Build en dist_nuevo (la web actual sigue sirviendo dist/)"
   ETAPA="build"
+  if [ "$DEPS_RAIZ" -eq 1 ]; then
+    info "npm ci en la raíz (solo node_modules de la raíz; backend/node_modules no se toca)..."
+    ( cd "$DIR" && $SUDO npm ci ) || { fallar "npm ci falló. dist/ y el backend en ejecución no se tocaron."; return 1; }
+  fi
   ( cd "$DIR" && $SUDO npm run build -- --outDir dist_nuevo ) || { fallar "npm run build falló. dist/ no se tocó."; return 1; }
   [ -f "$DIR/dist_nuevo/index.html" ] || { fallar "El build no generó dist_nuevo/index.html."; return 1; }
 
@@ -341,6 +390,16 @@ $(printf '%s\n' "$urls_local" | sed 's/^/     /')}"; return 1
 
   # ── 7. Cambio de dist ───────────────────────────────────────────────────────
   say "7. Cambiar dist (la anterior queda en $BK/dist_anterior)"
+  if [ -d "$DIR/dist/assets" ]; then
+    # Quien tiene el sistema abierto sigue pidiendo los archivos del build anterior (los .js se cargan
+    # a demanda): se copian los que faltan para que no se rompa hasta que recargue.
+    local faltan
+    faltan=$(cd "$DIR/dist/assets" && for f in *; do [ -e "$DIR/dist_nuevo/assets/$f" ] || echo "$f"; done | wc -l)
+    $SUDO cp -an "$DIR/dist/assets/." "$DIR/dist_nuevo/assets/" || { fallar "No se pudieron copiar los assets anteriores a dist_nuevo. La web NO se cambió."; return 1; }
+    $SUDO chmod -R a+rX "$DIR/dist_nuevo" || { fallar "chmod en dist_nuevo falló. La web NO se cambió."; return 1; }
+    $WWW test -r "$DIR/dist_nuevo/index.html" || { fallar "www-data no puede leer dist_nuevo. La web NO se cambió."; return 1; }
+    info "Assets de la versión anterior que faltaban y se copiaron a dist_nuevo/assets: $faltan"
+  fi
   ETAPA="swap"
   if [ -d "$DIR/dist" ]; then
     $SUDO mv "$DIR/dist" "$DIR/dist_viejo" || { ETAPA="pm2"; fallar "No se pudo apartar dist/."; return 1; }

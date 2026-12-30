@@ -9,14 +9,17 @@ Backend: `supportcandy-api` en PM2 (cluster, puerto 4000). **Frontend: lo sirve 
 
 ## Deploy con script (`deploy.sh`)
 
-`deploy.sh` (en la raíz del repo) automatiza las secciones 1.0, 1.6, 3.2, 3.3, 3.4, 3.4.1, 3.5 y 4.4 con las mismas reglas. **No hace el dump de la base (2.1)**: se hace antes, a mano.
+`deploy.sh` (en la raíz del repo) automatiza las secciones 1.0, 1.6, 3.2, 3.3, 3.4, 3.4.1, 3.5 y 4.4 con las mismas reglas. (Las secciones 1.x/3.x describen el deploy de carpa original, que no cambiaba dependencias; los puntos de abajo son las reglas vigentes del script.) **No hace el dump de la base (2.1)**: se hace antes, a mano.
 
 ```bash
 cd /var/www/sistema && bash deploy.sh
 ```
 
 - Muestra los commits que suben y pide escribir `si`.
-- **Frena** si cambia `package.json`/`package-lock.json`/`vite.config.ts` o la base (`backend/db/`, `*.sql`, DDL en `backend/`). Si el cambio de base es lo esperado (por ejemplo, las tablas `carpa_*` de este deploy), se repite con `--acepto-cambio-de-base` y pide escribir «hay backup de la base».
+- **Antes de empezar frena, sin tocar nada**, si ya existe `dist_viejo` o `dist_fallido` (restos de una corrida anterior: con ellos ahí el `mv` anidaría carpetas y el rollback automático restauraría mal; se revisan y se mueven/borran a mano) o si PM2 no se puede leer o no tiene **todas** las instancias de `supportcandy-api` online (antes del `pull`, no después).
+- **Frena** si cambia la base (`backend/db/`, `*.sql`, DDL en `backend/`), `backend/package*.json` o `vite.config.*`. Si el cambio de base es lo esperado, se repite con `--acepto-cambio-de-base` y pide escribir «hay backup de la base».
+- **Si cambian `package.json` / `package-lock.json` de la raíz** (librerías del frontend, p. ej. `read-excel-file` para importar productos) no frena: pide una confirmación aparte (escribir «instalar dependencias») y hace, en orden: respaldo del `package-lock.json` local en `/var/backups/deploy_sistema_<fecha>/`, `git checkout -- package-lock.json` (**solo ese archivo**; si no, el `pull` choca con el cambio local del servidor), `git pull --ff-only`, **`npm ci` en la raíz** y recién después el build. No toca `backend/node_modules`. Si `npm ci` falla, la web y el backend en ejecución no se tocaron.
+- Antes de cambiar `dist`, copia a `dist_nuevo/assets` los archivos de la versión anterior que falten (sin pisar los nuevos), para que quien tiene el sistema abierto no se rompa al cargar un módulo con el nombre viejo. Con los deploys se van acumulando: de vez en cuando se pueden limpiar a mano los `assets/` viejos.
 - Compila en `dist_nuevo`, controla URL de producción, `localhost` y permisos de `www-data`; hace `pm2 reload`; controla `/api/health` por la URL pública; recién ahí cambia `dist` (la anterior queda en `/var/backups/deploy_sistema_<fecha>/dist_anterior`).
 - Si algo falla, la web no se cambia y el script imprime cómo volver atrás (equivale a la sección 5). Nunca usa `git clean` ni toca `backend/uploads`.
 - Todo está dentro de una función `main`: el `pull` puede reemplazar `deploy.sh` mientras corre.
