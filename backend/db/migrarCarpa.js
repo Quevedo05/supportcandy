@@ -147,6 +147,25 @@ async function migrarCarpa(pool) {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
 
+  // Cada conteo de efectivo que se envía al cerrar (también los que quedan sin cerrar por falta de observación
+  // o porque cambió el esperado, y los que después se corrigen). Nunca se borra ni se modifica.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS carpa_cajas_conteos (
+      id                INT AUTO_INCREMENT PRIMARY KEY,
+      caja_id           INT           NOT NULL,
+      efectivo_contado  DECIMAL(12,2) NOT NULL,
+      efectivo_esperado DECIMAL(12,2) NOT NULL,
+      diferencia        DECIMAL(12,2) NOT NULL,
+      observacion       VARCHAR(500)  NULL,
+      resultado         ENUM('cerro','pide_observacion','esperado_cambio') NOT NULL,
+      usuario_id        VARCHAR(36)   NOT NULL,
+      nombre            VARCHAR(120)  NULL,
+      fecha             DATETIME      NOT NULL,
+      FOREIGN KEY (caja_id) REFERENCES carpa_cajas(id),
+      INDEX idx_carpa_conteos_caja (caja_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
   // carpa_ventas.caja_id: las ventas anteriores quedan en NULL ("sin caja"). Repetible (information_schema).
   const [[colCaja]] = await pool.query(
     `SELECT COUNT(*) AS n FROM information_schema.COLUMNS

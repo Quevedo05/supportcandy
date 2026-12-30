@@ -222,17 +222,36 @@ router.patch('/eventos/:id', autenticar, soloCarpa, requierePermiso('eventos_ges
         });
     }
 
-    await pool.query(
-      'UPDATE carpa_eventos SET nombre=?, lugar=?, fecha_inicio=?, fecha_fin=?, activo=? WHERE id=?',
-      [
-        nombreNuevo,
-        lugar !== undefined ? (String(lugar ?? '').trim() || null) : ev.lugar,
-        ini,
-        fin,
-        activo !== undefined ? (activo ? 1 : 0) : ev.activo,
-        id,
-      ]
-    );
+    // Cerrar el evento: no puede haber una caja abierta. El evento se bloquea (FOR UPDATE) antes de mirar las cajas; abrir una caja
+    // lo lee con FOR SHARE, así que una apertura simultánea espera y ve el evento cerrado (o este cierre ve la caja y se rechaza).
+    const cierra = activo !== undefined && !activo;
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      if (cierra) {
+        await conn.query('SELECT id FROM carpa_eventos WHERE id = ? FOR UPDATE', [id]);
+        const [[abierta]] = await conn.query("SELECT id, nombre_apertura FROM carpa_cajas WHERE evento_id = ? AND estado = 'abierta' LIMIT 1", [id]);
+        if (abierta) {
+          await conn.rollback();
+          return res.status(409).json({
+            error: `No se puede cerrar el evento: hay una caja abierta (abrió ${abierta.nombre_apertura}). Cerrala primero desde la sección Caja.`,
+            codigo: 'CAJA_ABIERTA',
+          });
+        }
+      }
+      await conn.query(
+        'UPDATE carpa_eventos SET nombre=?, lugar=?, fecha_inicio=?, fecha_fin=?, activo=? WHERE id=?',
+        [
+          nombreNuevo,
+          lugar !== undefined ? (String(lugar ?? '').trim() || null) : ev.lugar,
+          ini,
+          fin,
+          activo !== undefined ? (activo ? 1 : 0) : ev.activo,
+          id,
+        ]
+      );
+      await conn.commit();
+    } catch (e) { await conn.rollback().catch(() => {}); throw e; } finally { conn.release(); }
     const [[updated0]] = await pool.query('SELECT * FROM carpa_eventos WHERE id = ?', [id]);
     const updated = normEvento(updated0);
     res.json({ evento: updated });
@@ -1089,18 +1108,26 @@ router.post('/ventas/:id/anular', autenticar, soloCarpa, async (req, res) => {
 // ═══════════════════════════════════════════════════════════════════════════════
 router.get('/resumen', autenticar, soloCarpa, async (req, res) => {
   try {
-    if (!tiene(req, 'resumen_completo') && !tiene(req, 'resumen_hoy')) return respuestaDenegada(res, 'resumen_hoy');
-    if (await fueraDeAlcance(req, res, { fechas: [req.query.fecha_desde, req.query.fecha_hasta] })) return;
+    if (!tiene(req, 'resumen_completo') && !tiene(req, 'resumen_caja')) return respuestaDenegada(res, 'resumen_caja');
+    const completo = tiene(req, 'resumen_completo');
+    // Sin 'resumen_completo' (operativo) no se elige fecha: el Resumen es el de la CAJA ACTUAL
+    if (!completo && (req.query.fecha_desde || req.query.fecha_hasta)) return respuestaDenegada(res, 'resumen_completo');
+    if (await fueraDeAlcance(req, res)) return;
     const { ev, fin } = await eventoDeLectura(req, res);
     if (fin) return;
     if (!ev) return res.json({ resumen: null });
 
-    let { fecha_desde, fecha_hasta } = req.query;
-    // Sin 'resumen_completo' el Resumen es SIEMPRE el de hoy, aunque no se pida ninguna fecha
-    if (!tiene(req, 'resumen_completo')) { fecha_desde = fecha_hasta = ahoraAR().slice(0, 10); }
+    const { fecha_desde, fecha_hasta } = req.query;
 
     const filters = ['v.evento_id = ?', 'v.anulada = 0'];
     const params  = [ev.id];
+    let cajaActual = null;
+    if (!completo) {
+      const [[c]] = await pool.query("SELECT id, nombre_apertura, DATE_FORMAT(abierta_en, '%Y-%m-%d %H:%i:%s') AS abierta_en FROM carpa_cajas WHERE estado = 'abierta' AND evento_id = ? LIMIT 1", [ev.id]);
+      if (!c) return res.json({ resumen: null, evento: ev, sin_caja: true });
+      cajaActual = c;
+      filters.push('v.caja_id = ?'); params.push(c.id);
+    }
     if (fecha_desde) { filters.push('DATE(v.fecha) >= ?'); params.push(fecha_desde); }
     if (fecha_hasta) { filters.push('DATE(v.fecha) <= ?'); params.push(fecha_hasta); }
     const where = filters.join(' AND ');
@@ -1144,6 +1171,7 @@ router.get('/resumen', autenticar, soloCarpa, async (req, res) => {
     res.json({
       periodo: { desde: fecha_desde || null, hasta: fecha_hasta || null },
       evento: ev,
+      caja: cajaActual ? { id: cajaActual.id, nombre_apertura: cajaActual.nombre_apertura, abierta_en: cajaActual.abierta_en } : null,
       resumen: {
         total_general: Number(total_general),
         total_ventas:  Number(total_ventas),
@@ -1158,11 +1186,13 @@ router.get('/resumen', autenticar, soloCarpa, async (req, res) => {
           cantidad:    Number(p.cantidad),
           total:       Number(p.total),
         })),
-        por_medio_pago: por_medio_pago.map(m => ({
+        // El operativo no recibe el desglose por medio de pago: con él (y la base) podría deducir el efectivo esperado
+        // y el arqueo dejaría de ser a ciegas.
+        ...(completo ? { por_medio_pago: por_medio_pago.map(m => ({
           medio_pago: m.medio_pago,
           total:      Number(m.total),
           ventas:     Number(m.ventas),
-        })),
+        })) } : {}),
       },
     });
   } catch (err) {

@@ -30,7 +30,7 @@ const TODOS = [
   'mov_ajuste',
   'mov_anular',
   // Resumen
-  'resumen_hoy',             // Resumen limitado al día de hoy
+  'resumen_caja',            // Resumen de la CAJA ACTUAL, sin desglose por medio de pago (no revela el efectivo esperado)
   'resumen_completo',        // Resumen de cualquier fecha del evento
   'exportar',            // exportar a CSV (Resumen e Historial)
   // Eventos y alcance de lectura
@@ -41,7 +41,7 @@ const TODOS = [
 
 const SOLO_HOY = new Set([
   'ventas_crear', 'ventas_hora_anterior_caja', 'ventas_reimprimir', 'ventas_anular_propias_caja', 'cajas_operar',
-  'productos_ver', 'mov_reposicion', 'mov_merma', 'resumen_hoy',
+  'productos_ver', 'mov_reposicion', 'mov_merma', 'resumen_caja',
 ]);
 
 const POR_ROL = {

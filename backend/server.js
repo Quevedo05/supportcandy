@@ -404,8 +404,8 @@ async function carpaTablasListas() {
   const [[{ n }]] = await pool.query(
     `SELECT COUNT(*) AS n FROM information_schema.TABLES
       WHERE TABLE_SCHEMA = DATABASE()
-        AND TABLE_NAME IN ('carpa_eventos','carpa_productos','carpa_ventas','carpa_movimientos','carpa_cajas','carpa_retiros','carpa_cajas_log')`);
-  return Number(n) === 7;
+        AND TABLE_NAME IN ('carpa_eventos','carpa_productos','carpa_ventas','carpa_movimientos','carpa_cajas','carpa_retiros','carpa_cajas_log','carpa_cajas_conteos')`);
+  return Number(n) === 8;
 }
 
 async function start() {

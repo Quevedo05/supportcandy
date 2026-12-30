@@ -34,7 +34,7 @@ interface ResumenData {
   total_ventas:    number;
   por_dia:         DiaRow[];
   por_producto:    ProdRow[];
-  por_medio_pago:  MedioRow[];
+  por_medio_pago?: MedioRow[];   // el operativo no lo recibe (no debe poder deducir el efectivo esperado)
 }
 
 // ── Tabla genérica ────────────────────────────────────────────────────────────
@@ -79,11 +79,13 @@ export function ResumenPage() {
   const hoy = ahoraAR().dia;   // día de Argentina (no el UTC de toISOString)
   const { eventos, error: errorEventos, porDefecto } = useEventos();
   const { puede } = usePermisosCarpa();
-  const soloHoy = !puede('resumen_completo');   // Resumen solo de hoy, sin elegir evento ni fechas
+  const soloCaja = !puede('resumen_completo');   // Resumen de la caja actual: sin elegir evento ni fechas
 
   const [eventoId, setEventoId] = useState<number | null>(null);
-  const [desde, setDesde]       = useState(soloHoy ? hoy : hoy.slice(0, 7) + '-01');
-  const [hasta, setHasta]       = useState(hoy);
+  const [desde, setDesde]       = useState(soloCaja ? '' : hoy.slice(0, 7) + '-01');
+  const [hasta, setHasta]       = useState(soloCaja ? '' : hoy);
+  const [cajaInfo, setCajaInfo]   = useState<{ nombre_apertura: string; abierta_en: string } | null>(null);
+  const [sinCaja, setSinCaja]     = useState(false);
   const [cargado, setCargado]   = useState<Cargado | null>(null);
   const [loading, setLoading]   = useState(false);
   const [error, setError]       = useState('');
@@ -120,13 +122,14 @@ export function ResumenPage() {
     setError('');
     try {
       const q = new URLSearchParams();
-      q.set('evento_id', String(eventoId));
-      if (desde) q.set('fecha_desde', desde);
-      if (hasta) q.set('fecha_hasta', hasta);
+      if (!soloCaja) q.set('evento_id', String(eventoId));
+      if (!soloCaja && desde) q.set('fecha_desde', desde);
+      if (!soloCaja && hasta) q.set('fecha_hasta', hasta);
       const r = await fetch(`${API}/carpa/resumen?${q}`, { headers: authHeaders() });
       const d = await r.json();
       if (n !== pedido.current) return;               // llegó tarde: ya se pidió otra cosa
       if (!r.ok) { setCargado(null); setError(d.error ?? 'Error al cargar.'); return; }
+      setSinCaja(d.sin_caja === true); setCajaInfo(d.caja ?? null);
       if (d.resumen === null || !d.evento) { setCargado(null); return; }
       setCargado({ ...consulta, evento: d.evento, resumen: d.resumen });
     } catch {
@@ -168,7 +171,7 @@ export function ResumenPage() {
 
     lines.push('Por medio de pago');
     row('Medio de pago', 'Ventas', 'Total');
-    for (const m of resumen.por_medio_pago) row(MEDIO_PAGO_LABEL[m.medio_pago] ?? m.medio_pago, m.ventas, m.total);
+    for (const m of resumen.por_medio_pago ?? []) row(MEDIO_PAGO_LABEL[m.medio_pago] ?? m.medio_pago, m.ventas, m.total);
 
     descargarCSV(`carpa_resumen_${slugArchivo(evento.nombre)}_${cargado.desde}_${cargado.hasta}.csv`, lines);
   }
@@ -189,8 +192,8 @@ export function ResumenPage() {
       {cerrado && eventoSel && <AvisoCerrado nombre={eventoSel.nombre} />}
       <div className="flex flex-wrap items-end gap-3 mb-6">
         {puede('ver_otros_eventos') && eventos && eventos.length > 0 && <SelectorEvento eventos={eventos} value={eventoId} onChange={elegirEvento} />}
-        {soloHoy && <p className="self-center text-sm text-gray-600 font-medium">Resumen de hoy ({fmtFecha(hoy)})</p>}
-        {!soloHoy && <><div>
+        {soloCaja && <p className="self-center text-sm text-gray-600 font-medium" data-testid="titulo-resumen-caja">Resumen de la caja actual{cajaInfo ? ` · abrió ${cajaInfo.nombre_apertura} el ${fmtFecha(cajaInfo.abierta_en.slice(0, 10))} ${cajaInfo.abierta_en.slice(11, 16)}` : ''}</p>}
+        {!soloCaja && <><div>
           <label className="block text-xs text-gray-500 mb-1">Desde</label>
           <input
             type="date" value={desde} onChange={e => setDesde(e.target.value)}
@@ -295,8 +298,8 @@ export function ResumenPage() {
                 ))}
               </Tabla>
 
-              {/* Por medio de pago */}
-              <Tabla
+              {/* Por medio de pago (no se envía al operativo) */}
+              {data.por_medio_pago && <Tabla
                 titulo="Por medio de pago" Icon={BarChart2}
                 headers={['Medio', 'Ventas', 'Total']}
                 totalRow={<>
@@ -305,19 +308,20 @@ export function ResumenPage() {
                   <td className="px-4 py-2 text-right text-emerald-800">${fmtPrecio(data.total_general)}</td>
                 </>}
               >
-                {data.por_medio_pago.map(m => (
+                {data.por_medio_pago?.map(m => (
                   <tr key={m.medio_pago} className="hover:bg-gray-50">
                     <td className="px-4 py-2 text-gray-700">{MEDIO_PAGO_LABEL[m.medio_pago] ?? m.medio_pago}</td>
                     <td className="px-4 py-2 text-right text-gray-600">{m.ventas}</td>
                     <td className="px-4 py-2 text-right font-medium">${fmtPrecio(m.total)}</td>
                   </tr>
                 ))}
-              </Tabla>
+              </Tabla>}
 
             </div>
           )}
         </>
       )}
+      {!loading && sinCaja && <p className="text-gray-500 py-10 text-center" data-testid="resumen-sin-caja">No hay una caja abierta: no hay nada para resumir.</p>}
     </div>
   );
 }

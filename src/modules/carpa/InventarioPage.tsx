@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { Plus, Upload, Package, RotateCcw, AlertTriangle, Trash2, ChevronDown, X, Loader2, Search, Download, Pencil } from 'lucide-react';
 import { usePermisosCarpa } from './permisosCarpa';
+import { useCaja } from './cajaContext';
 import type { CarpaEvento, CarpaProducto, CarpaMovimiento, TipoMovimiento } from './carpa.types';
 import { TIPO_LABEL } from './carpa.types';
 import { fmtDia, fmtFechaHora } from './fechas';
@@ -909,6 +910,8 @@ type Modal =
 
 export function InventarioPage() {
   const { puede } = usePermisosCarpa();
+  const { caja: cajaAbierta } = useCaja();
+  const [errCerrarEvento, setErrCerrarEvento] = useState('');
 
   const [loading, setLoading] = useState(true);
   const [eventoActivo, setEventoActivo] = useState<CarpaEvento | null>(null);
@@ -943,7 +946,10 @@ export function InventarioPage() {
       method: 'PATCH', headers: authHeaders(),
       body: JSON.stringify({ activo: false }),
     });
-    if (r.ok) { setModal(null); cargar(); }
+    if (r.ok) { setModal(null); cargar(); return; }
+    // 409 CAJA_ABIERTA: el backend también lo rechaza aunque la pantalla no lo haya advertido
+    const d = await r.json().catch(() => ({}));
+    setErrCerrarEvento(d.error ?? 'No se pudo cerrar el evento.');
   };
 
   const afterModal = () => { setModal(null); cargar(); };
@@ -986,7 +992,7 @@ export function InventarioPage() {
             <button onClick={() => setModal('editar_evento')} className="text-xs text-emerald-700 hover:text-emerald-900 hover:underline font-medium">
               Editar evento
             </button>
-          <button onClick={() => setModal('cerrar_evento')} className="text-xs text-red-600 hover:text-red-800 hover:underline font-medium">
+          <button onClick={() => { setErrCerrarEvento(''); setModal('cerrar_evento'); }} className="text-xs text-red-600 hover:text-red-800 hover:underline font-medium">
             Cerrar evento
           </button>
           </div>
@@ -1165,9 +1171,15 @@ export function InventarioPage() {
             <p className="text-sm text-gray-600 mb-5">
               Se cerrará <strong>{eventoActivo.nombre}</strong>. No se podrán registrar más movimientos ni ventas.
             </p>
+            {cajaAbierta && cajaAbierta.evento_id === eventoActivo.id && (
+              <p className="text-sm text-amber-900 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2 mb-4" data-testid="aviso-evento-caja-abierta">
+                Hay una caja abierta (abrió {cajaAbierta.nombre_apertura}). Cerrala primero desde la sección <b>Caja</b>: con una caja abierta no se puede cerrar el evento.
+              </p>
+            )}
+            {errCerrarEvento && <p className="text-sm text-red-600 mb-4">{errCerrarEvento}</p>}
             <div className="flex gap-2 justify-end">
               <button onClick={() => setModal(null)} className="px-4 py-2 text-sm border border-gray-300 rounded-lg hover:bg-gray-50">Cancelar</button>
-              <button onClick={cerrarEvento} className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white text-sm font-medium rounded-lg">
+              <button onClick={cerrarEvento} disabled={!!cajaAbierta && cajaAbierta.evento_id === eventoActivo.id} className="px-4 py-2 bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-sm font-medium rounded-lg">
                 Cerrar evento
               </button>
             </div>

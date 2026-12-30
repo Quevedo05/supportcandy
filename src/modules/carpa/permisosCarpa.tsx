@@ -8,7 +8,7 @@ export type PermisoCarpa =
   | 'cajas_operar' | 'cajas_ver_todas' | 'cajas_reabrir'
   | 'productos_ver' | 'productos_crear' | 'productos_editar' | 'productos_importar'
   | 'mov_reposicion' | 'mov_merma' | 'mov_carga_inicial' | 'mov_ajuste' | 'mov_anular'
-  | 'resumen_hoy' | 'resumen_completo' | 'exportar'
+  | 'resumen_caja' | 'resumen_completo' | 'exportar'
   | 'eventos_gestionar' | 'ver_otros_eventos' | 'ver_otras_fechas';
 
 type Mapa = Partial<Record<PermisoCarpa, boolean>>;

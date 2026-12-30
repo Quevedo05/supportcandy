@@ -314,3 +314,9 @@ Una caja por día y por evento, que se abre y se cierra a mano. **Sin caja abier
 - El operativo solo ve la caja actual y nunca el esperado antes de cerrar.
 
 Concurrencia (4 instancias de PM2): vender y anular toman la fila de la caja con `FOR SHARE`; retirar, cerrar y reabrir con `FOR UPDATE`. Un cierre espera a las ventas en curso y una venta que llega durante el cierre se rechaza (409), así ninguna venta confirmada queda fuera del arqueo. Migración: `backend/db/migrarCarpa.js` (repetible, corre dentro del GET_LOCK de las migraciones).
+
+### Ajustes de arqueo, Resumen y cierre de evento
+
+- **Conteos**: cada conteo de efectivo que se envía al cerrar se guarda en `carpa_cajas_conteos` (usuario, hora, contado, esperado en ese momento, diferencia y resultado), aunque no haya cerrado la caja o después lo corrijan. En Cajas el admin ve el primer conteo y el final, y se resalta si cambiaron; el CSV los incluye. El operativo ve el aviso "Este conteo queda registrado".
+- **Resumen del operativo** = la caja actual (también pasada la medianoche), sin fechas ni exportar y **sin desglose por medio de pago** (con él se podría deducir el efectivo esperado). Sin caja abierta no hay nada que resumir.
+- **Cerrar un evento** con una caja abierta se rechaza (409 `CAJA_ABIERTA`) en el backend y la pantalla lo avisa. El evento se bloquea con `FOR UPDATE` al cerrarlo y con `FOR SHARE` al abrir una caja, así que una apertura simultánea no puede dejar una caja abierta en un evento cerrado.

@@ -69,7 +69,7 @@ async function call(rol, metodo, ruta, body) {
 // ── Datos base: evento activo, 2 productos con stock, y ventas/movimientos de distintos días ──
 async function sembrar({ cajaDesde = `${D} 00:00:00` } = {}) {
   await admin.query('SET FOREIGN_KEY_CHECKS=0');
-  for (const t of ['carpa_cajas_log', 'carpa_retiros', 'carpa_movimientos', 'carpa_ventas', 'carpa_cajas', 'carpa_productos', 'carpa_eventos']) await admin.query(`TRUNCATE ${t}`);
+  for (const t of ['carpa_cajas_conteos', 'carpa_cajas_log', 'carpa_retiros', 'carpa_movimientos', 'carpa_ventas', 'carpa_cajas', 'carpa_productos', 'carpa_eventos']) await admin.query(`TRUNCATE ${t}`);
   await admin.query('SET FOREIGN_KEY_CHECKS=1');
   await admin.query('INSERT INTO carpa_eventos (nombre, fecha_inicio, activo) VALUES (?,?,1)', ['Feria', INICIO]);
   await admin.query("INSERT INTO carpa_productos (nombre, precio, stock_minimo) VALUES ('Pan', 100, 0), ('Vino', 500, 0)");
@@ -130,12 +130,14 @@ for (const hora of ['00:30', '21:30', '23:30']) {
       assert.equal((await call('admin', 'GET', '/movimientos?limit=100')).json.total, 4 + 2 + 2);  // + ayer (venta y merma) + 2 cargas iniciales
     });
 
-    await t.test('resumen: el operativo siempre ve solo hoy (60 = 10+20+30); ayer 403; admin ve ambos días', async () => {
+    await t.test('resumen: el operativo ve la caja actual (60 = 10+20+30); ayer 403; admin ve ambos días', async () => {
       const op = await call('operativo', 'GET', '/resumen');
       assert.equal(op.s, 200);
       assert.equal(op.json.resumen.total_general, 60, et('total de hoy'));
       assert.deepEqual(op.json.resumen.por_dia.map(d => d.fecha), [D]);
-      assert.equal((await call('operativo', 'GET', `/resumen?fecha_desde=${D}&fecha_hasta=${D}`)).json.resumen.total_general, 60);
+      assert.equal((await call('operativo', 'GET', `/resumen?fecha_desde=${D}&fecha_hasta=${D}`)).s, 403, et('el operativo no elige fechas: ve su caja actual'));
+      assert.equal(Object.hasOwn(op.json.resumen, 'por_medio_pago'), false, et('sin desglose por medio de pago'));
+      assert.equal(op.json.caja.nombre_apertura, 'Ana');
       assert.equal((await call('operativo', 'GET', `/resumen?fecha_desde=${AYER}&fecha_hasta=${D}`)).s, 403);
       assert.equal((await call('operativo', 'GET', `/resumen?fecha_desde=${AYER}&fecha_hasta=${AYER}`)).s, 403);
       const ad = await call('admin', 'GET', '/resumen');
@@ -268,7 +270,7 @@ const vender = (rol, extra = {}) => call(rol, 'POST', '/ventas', venta({ medio_p
 async function sinCajas() {   // evento + productos con stock, SIN ninguna caja
   await sembrar();
   await admin.query('SET FOREIGN_KEY_CHECKS=0');
-  for (const t of ['carpa_cajas_log', 'carpa_retiros', 'carpa_movimientos', 'carpa_ventas', 'carpa_cajas']) await admin.query(`TRUNCATE ${t}`);
+  for (const t of ['carpa_cajas_conteos', 'carpa_cajas_log', 'carpa_retiros', 'carpa_movimientos', 'carpa_ventas', 'carpa_cajas']) await admin.query(`TRUNCATE ${t}`);
   await admin.query('SET FOREIGN_KEY_CHECKS=1');
   await admin.query(`INSERT INTO carpa_movimientos (evento_id, producto_id, tipo, cantidad, usuario_id, fecha) VALUES (1,1,'carga_inicial',100000,'1',?),(1,2,'carga_inicial',1000,'1',?)`, [`${INICIO} 08:00:00`, `${INICIO} 08:00:00`]);
 }
@@ -512,4 +514,85 @@ test('pantalla Cajas (admin): historial con filtros, detalle y permisos; el oper
   for (const [m, r, b] of [['GET', '/cajas'], ['GET', `/cajas/${cerrada.id}`], ['POST', `/cajas/${cerrada.id}/reabrir`, { motivo: 'x' }]])
     assert.equal((await call('operativo', m, r, b)).s, 403, `${m} ${r}`);
   assert.equal((await call('operativo', 'GET', '/cajas/actual')).s, 200);
+});
+
+// ═══ 4. Conteos del arqueo, Resumen de la caja actual y cierre de evento ═══
+test('cada conteo enviado al cerrar queda registrado (usuario y hora), también los rechazados y los corregidos', async () => {
+  await sinCajas(); fijarAR(D, '10:00'); await abrir('operativo', 'Ana', 100);
+  await vender('operativo', { items: [{ producto_id: 1, cantidad: 2 }] });            // esperado 300
+  fijarAR(D, '20:00');
+  const c1 = await call('operativo', 'POST', '/cajas/cerrar', { efectivo_contado: 290 });
+  assert.equal(c1.s, 422);
+  fijarAR(D, '20:05');
+  const c2 = await call('operativo', 'POST', '/cajas/cerrar', { efectivo_contado: 290, observacion: 'x', esperado_visto: 999 });
+  assert.equal(c2.s, 409);
+  fijarAR(D, '20:10');
+  const c3 = await call('admin', 'POST', '/cajas/cerrar', { efectivo_contado: 300 });       // lo corrigen: ahora cuenta bien
+  assert.equal(c3.s, 200);
+  const [filas] = await admin.query("SELECT efectivo_contado c, efectivo_esperado e, diferencia d, resultado r, usuario_id u, nombre n, DATE_FORMAT(fecha,'%H:%i') h FROM carpa_cajas_conteos ORDER BY id");
+  assert.deepEqual(filas.map(f => [Number(f.c), Number(f.e), Number(f.d), f.r, f.u, f.h]),
+    [[290, 300, -10, 'pide_observacion', String(OP), '20:00'], [290, 300, -10, 'esperado_cambio', String(OP), '20:05'], [300, 300, 0, 'cerro', '1', '20:10']]);
+  const [[{ id }]] = await admin.query('SELECT id FROM carpa_cajas');
+  const det = (await call('admin', 'GET', `/cajas/${id}`)).json;
+  assert.equal(det.conteos.length, 3);
+  assert.equal(det.caja.cantidad_conteos, 3);
+  assert.equal(det.caja.primer_conteo.efectivo_contado, 290); assert.equal(det.caja.efectivo_contado, 300);
+  assert.equal(det.caja.conteo_cambio, true, 'primero 290, final 300: se resalta');
+  const lista = (await call('admin', 'GET', '/cajas')).json.cajas[0];
+  assert.equal(lista.conteo_cambio, true); assert.equal(lista.primer_conteo.efectivo_contado, 290);
+  assert.equal((await call('operativo', 'GET', `/cajas/${id}`)).s, 403, 'el operativo no ve los conteos');
+  // un primer conteo que ya era el final: no cambió
+  await abrir('operativo', 'Beto', 0); await call('operativo', 'POST', '/cajas/cerrar', { efectivo_contado: 0 });
+  const segunda = (await call('admin', 'GET', '/cajas')).json.cajas[0];
+  assert.equal(segunda.conteo_cambio, false); assert.equal(segunda.cantidad_conteos, 1);
+  // los conteos son permanentes: reabrir y volver a cerrar suma conteos y no borra los anteriores
+  await call('admin', 'POST', `/cajas/${id}/reabrir`, { motivo: 'x' });
+  await call('operativo', 'POST', '/cajas/cerrar', { efectivo_contado: 300 });
+  assert.equal((await call('admin', 'GET', `/cajas/${id}`)).json.conteos.length, 4);
+});
+
+test('Resumen del operativo = caja actual (también pasada la medianoche), sin efectivo esperado ni desglose por medio de pago', async () => {
+  await sembrar({ cajaDesde: `${AYER} 22:00:00` });
+  await admin.query("INSERT INTO carpa_ventas (clave_cliente, evento_id, caja_id, total, medio_pago, usuario_id, fecha) VALUES (?,?,?,?,?,?,?)", [rnd(), 1, 2, 77, 'debito', String(OP), `${AYER} 23:50:00`]);
+  fijarAR(D, '00:30');
+  const op = await call('operativo', 'GET', '/resumen');
+  assert.equal(op.s, 200);
+  assert.equal(op.json.resumen.total_general, 60 + 77, 'incluye lo de antes de la medianoche: es la caja actual, no el día');
+  assert.equal(op.json.resumen.total_ventas, 4);
+  assert.deepEqual(op.json.resumen.por_dia.map(d => d.fecha), [AYER, D]);
+  const crudo = JSON.stringify(op.json);
+  for (const k of ['por_medio_pago', 'esperado', 'efectivo_base', 'retiros']) assert.ok(!crudo.includes(k), `el operativo no debe recibir "${k}"`);
+  assert.equal(op.json.caja.id, 2);
+  assert.equal((await call('operativo', 'GET', `/resumen?fecha_desde=${AYER}`)).s, 403);
+  assert.equal((await call('operativo', 'GET', '/resumen?evento_id=2')).s, 403);
+  const ad = await call('admin', 'GET', '/resumen');
+  assert.equal(ad.json.resumen.total_general, 1060 + 77); assert.ok(ad.json.resumen.por_medio_pago.length > 0, 'el admin sí ve el desglose');
+  // sin caja abierta no hay nada que resumir
+  await admin.query("UPDATE carpa_cajas SET estado='cerrada' WHERE id = 2");
+  const sin = await call('operativo', 'GET', '/resumen');
+  assert.equal(sin.s, 200); assert.equal(sin.json.resumen, null); assert.equal(sin.json.sin_caja, true);
+});
+
+test('no se puede cerrar un evento con una caja abierta (backend); sí cuando se cierra la caja', async () => {
+  await sinCajas(); fijarAR(D, '10:00');
+  assert.equal((await call('admin', 'PATCH', '/eventos/1', { activo: false })).s, 200, 'sin caja abierta se puede'); // evento 1 queda cerrado
+  await sinCajas(); fijarAR(D, '10:00'); await abrir('operativo', 'Ana', 0);
+  const r = await call('admin', 'PATCH', '/eventos/1', { activo: false });
+  assert.equal(r.s, 409); assert.equal(r.json.codigo, 'CAJA_ABIERTA'); assert.ok(/caja abierta/.test(r.json.error) && r.json.error.includes('Ana'));
+  const [[{ activo }]] = await admin.query('SELECT activo FROM carpa_eventos WHERE id = 1'); assert.equal(activo, 1, 'el evento sigue activo');
+  assert.equal((await call('operativo', 'PATCH', '/eventos/1', { activo: false })).s, 403, 'el operativo ni siquiera llega al chequeo');
+  assert.equal((await call('admin', 'PATCH', '/eventos/1', { nombre: 'Renombrado' })).s, 200, 'editar sin cerrar sigue andando con caja abierta');
+  await call('operativo', 'POST', '/cajas/cerrar', { efectivo_contado: 0 });
+  assert.equal((await call('admin', 'PATCH', '/eventos/1', { activo: false })).s, 200, 'con la caja cerrada, sí');
+  assert.equal((await abrir('admin', 'Beto', 0)).s, 400, 'sin evento activo no se abre caja');
+});
+
+test('abrir caja y cerrar el evento a la vez: nunca queda una caja abierta en un evento cerrado', async () => {
+  for (let ronda = 0; ronda < 8; ronda++) {
+    await sinCajas(); fijarAR(D, '10:00');
+    const rs = await Promise.all([abrir('operativo', 'Ana', 0), call('admin', 'PATCH', '/eventos/1', { activo: false }), abrir('admin', 'Beto', 0)]);
+    const [[{ n }]] = await admin.query("SELECT COUNT(*) n FROM carpa_cajas c JOIN carpa_eventos e ON e.id = c.evento_id WHERE c.estado='abierta' AND e.activo = 0");
+    assert.equal(n, 0, `ronda ${ronda}: ${JSON.stringify(rs.map(r => r.s))}`);
+    assert.ok(rs.every(r => r.s < 500));
+  }
 });

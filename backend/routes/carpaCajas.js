@@ -41,8 +41,21 @@ async function totalesDe(db, caja) {
   return { por_medio, total_ventas, cantidad_ventas: MEDIOS.reduce((a, m) => a + por_medio[m].ventas, 0), total_retiros, cantidad_retiros: Number(ret.n), efectivo_esperado };
 }
 
+// Conteos de efectivo enviados al cerrar (el primero y el final se resaltan en la pantalla Cajas)
+async function conteosDe(db, cajaId) {
+  const [f] = await db.query(`SELECT id, efectivo_contado, efectivo_esperado, diferencia, observacion, resultado, usuario_id, nombre, ${FMT('fecha')} AS fecha FROM carpa_cajas_conteos WHERE caja_id = ? ORDER BY id`, [cajaId]);
+  return f.map(x => ({ ...x, efectivo_contado: r2(x.efectivo_contado), efectivo_esperado: r2(x.efectivo_esperado), diferencia: r2(x.diferencia) }));
+}
+async function resumenConteos(db, caja) {
+  const [[p]] = await db.query(`SELECT efectivo_contado, nombre, ${FMT('fecha')} AS fecha FROM carpa_cajas_conteos WHERE caja_id = ? ORDER BY id LIMIT 1`, [caja.id]);
+  const [[n]] = await db.query('SELECT COUNT(*) AS n FROM carpa_cajas_conteos WHERE caja_id = ?', [caja.id]);
+  const primero = p ? { efectivo_contado: r2(p.efectivo_contado), nombre: p.nombre, fecha: p.fecha } : null;
+  return { primer_conteo: primero, cantidad_conteos: Number(n.n),
+    conteo_cambio: caja.estado === 'cerrada' && primero !== null && primero.efectivo_contado !== r2(caja.efectivo_contado) };
+}
+
 // Forma completa para quien puede verlo todo (lo cerrado usa lo guardado en el cierre: no se recalcula)
-async function completa(db, caja) {
+async function completa(db, caja, { conteos = false } = {}) {
   const cerrada = caja.estado === 'cerrada';
   const t = cerrada && caja.totales_medio_pago
     ? { ...JSON.parse(caja.totales_medio_pago), total_retiros: r2(caja.total_retiros), efectivo_esperado: r2(caja.efectivo_esperado) }
@@ -56,6 +69,7 @@ async function completa(db, caja) {
     efectivo_contado: cerrada ? r2(caja.efectivo_contado) : null,
     diferencia: cerrada ? r2(caja.diferencia) : null,
     observacion_cierre: caja.observacion_cierre,
+    ...(conteos ? await resumenConteos(db, caja) : {}),
   };
 }
 
@@ -110,16 +124,24 @@ router.post('/abrir', autenticar, soloCarpa, requierePermiso('cajas_operar'), as
       return errCaja(res, 409, 'CAJA_YA_ABIERTA', `Ya hay una caja abierta (abrió ${c?.nombre_apertura ?? 'otra persona'}). Cerrala antes de abrir otra.`);
     };
     if (await cajaAbierta(pool)) return yaAbierta();
+    // El evento se lee con candado compartido: si otra instancia lo está cerrando (candado exclusivo) esta apertura espera
+    // y después ve el evento ya cerrado; así no puede quedar una caja abierta en un evento cerrado.
+    const conn = await pool.getConnection();
     try {
-      const [r] = await pool.query(
+      await conn.beginTransaction();
+      const [[evAct]] = await conn.query('SELECT id FROM carpa_eventos WHERE id = ? AND activo = 1 FOR SHARE', [ev.id]);
+      if (!evAct) { await conn.rollback(); return res.status(409).json({ error: 'El evento se cerró. No se puede abrir una caja.', codigo: 'EVENTO_CERRADO' }); }
+      const [r] = await conn.query(
         'INSERT INTO carpa_cajas (evento_id, nombre_apertura, usuario_apertura, abierta_en, efectivo_base) VALUES (?,?,?,?,?)',
         [ev.id, nombre, String(req.usuario.usuarioId), ahoraAR(), base]);
+      await conn.commit();
       const caja = await cajaAbierta(pool);
       res.status(201).json({ caja: { ...(await parcial(pool, caja)), id: r.insertId } });
     } catch (err) {
+      await conn.rollback().catch(() => {});
       if (err.code === 'ER_DUP_ENTRY') return yaAbierta();   // otra instancia abrió justo antes
       throw err;
-    }
+    } finally { conn.release(); }
   } catch (err) {
     console.error('[POST /carpa/cajas/abrir]', err);
     res.status(500).json({ error: 'Error interno del servidor' });
@@ -191,14 +213,19 @@ router.post('/cerrar', autenticar, soloCarpa, requierePermiso('cajas_operar'), a
       const t = await totalesDe(conn, caja);
       const diferencia = r2(contado - t.efectivo_esperado);
       const numeros = { efectivo_contado: contado, efectivo_esperado: t.efectivo_esperado, diferencia };
+      // Cada conteo enviado se guarda (usuario y hora), cierre o no: si se rechaza se confirma solo este registro.
+      const guardarConteo = (resultado) => conn.query(
+        'INSERT INTO carpa_cajas_conteos (caja_id, efectivo_contado, efectivo_esperado, diferencia, observacion, resultado, usuario_id, nombre, fecha) VALUES (?,?,?,?,?,?,?,?,?)',
+        [caja.id, contado, t.efectivo_esperado, diferencia, observacion || null, resultado, String(req.usuario.usuarioId), req.usuario.nombre ?? null, ahoraAR()]);
       if (diferencia !== 0 && !observacion) {
-        await conn.rollback();
+        await guardarConteo('pide_observacion'); await conn.commit();
         return errCaja(res, 422, 'OBSERVACION_REQUERIDA', 'Hay diferencia: escribí una observación para cerrar.', numeros);
       }
       if (diferencia !== 0 && visto !== null && visto !== t.efectivo_esperado) {
-        await conn.rollback();
+        await guardarConteo('esperado_cambio'); await conn.commit();
         return errCaja(res, 409, 'ESPERADO_CAMBIO', 'Mientras tanto cambió el efectivo esperado. Revisá la diferencia.', numeros);
       }
+      await guardarConteo('cerro');
       await conn.query(
         `UPDATE carpa_cajas SET estado='cerrada', cerrada_en=?, usuario_cierre=?, nombre_cierre=?, efectivo_esperado=?, efectivo_contado=?,
            diferencia=?, observacion_cierre=?, total_retiros=?, totales_medio_pago=? WHERE id=?`,
@@ -229,7 +256,7 @@ router.get('/', autenticar, soloCarpa, requierePermiso('cajas_ver_todas'), async
       `SELECT ${COLS_CAJA}, e.nombre AS evento_nombre FROM carpa_cajas c JOIN carpa_eventos e ON e.id = c.evento_id
         WHERE ${where} ORDER BY c.abierta_en DESC, c.id DESC LIMIT ? OFFSET ?`, [...params, limit, (page - 1) * limit]);
     const cajas = [];
-    for (const f of filas) cajas.push({ ...(await completa(pool, f)), evento_nombre: f.evento_nombre });
+    for (const f of filas) cajas.push({ ...(await completa(pool, f, { conteos: true })), evento_nombre: f.evento_nombre });
     res.json({ cajas, total: Number(total) });
   } catch (err) {
     console.error('[GET /carpa/cajas]', err);
@@ -246,7 +273,8 @@ router.get('/:id', autenticar, soloCarpa, requierePermiso('cajas_ver_todas'), as
     const [retiros] = await pool.query(`SELECT id, monto, motivo, usuario_id, ${FMT('fecha')} AS fecha FROM carpa_retiros WHERE caja_id = ? ORDER BY id`, [f.id]);
     const [log] = await pool.query(`SELECT id, accion, usuario_id, nombre, motivo, detalle, ${FMT('fecha')} AS fecha FROM carpa_cajas_log WHERE caja_id = ? ORDER BY id`, [f.id]);
     res.json({
-      caja: { ...(await completa(pool, f)), evento_nombre: f.evento_nombre },
+      caja: { ...(await completa(pool, f, { conteos: true })), evento_nombre: f.evento_nombre },
+      conteos: await conteosDe(pool, f.id),
       ventas: ventas.map(v => ({ ...v, total: r2(v.total), anulada: Number(v.anulada) })),
       retiros: retiros.map(x => ({ ...x, monto: r2(x.monto) })),
       log: log.map(l => ({ ...l, detalle: l.detalle ? JSON.parse(l.detalle) : null })),

@@ -11,8 +11,11 @@ import { csvRow, descargarCSV, slugArchivo } from './csv';
 
 const API = (import.meta.env as Record<string, string>).VITE_API_URL;
 const MEDIOS = Object.keys(MEDIO_PAGO_LABEL) as MedioPago[];
+const RESULTADO = { cerro: 'Cerró la caja', pide_observacion: 'Faltó observación (no cerró)', esperado_cambio: 'Cambió el esperado (no cerró)' } as const;
+interface Conteo { id: number; efectivo_contado: number; efectivo_esperado: number; diferencia: number; observacion: string | null; resultado: 'cerro' | 'pide_observacion' | 'esperado_cambio'; nombre: string | null; fecha: string }
 interface Detalle {
   caja: CajaCompleta;
+  conteos: Conteo[];
   ventas: { id: number; fecha: string; total: number; medio_pago: MedioPago; usuario_id: string; anulada: number; motivo_anulacion: string | null }[];
   retiros: { id: number; monto: number; motivo: string; usuario_id: string; fecha: string }[];
   log: { id: number; accion: string; nombre: string | null; motivo: string | null; fecha: string; detalle: { efectivo_contado?: number; diferencia?: number } | null }[];
@@ -56,8 +59,8 @@ export function CajasAdminPage() {
   };
 
   const filaCsv = (c: CajaCompleta) => [fmtDia(c.dia), c.evento_nombre ?? '', c.nombre_apertura, c.efectivo_base,
-    ...MEDIOS.map(m => c.por_medio[m]?.total ?? 0), c.total_retiros, c.efectivo_esperado, c.efectivo_contado ?? '', c.diferencia ?? '', c.estado === 'abierta' ? 'abierta' : 'cerrada', c.observacion_cierre ?? ''];
-  const encabezado = ['Fecha', 'Evento', 'Abrió', 'Base', ...MEDIOS.map(m => `Ventas ${MEDIO_PAGO_LABEL[m]}`), 'Retiros', 'Esperado', 'Contado', 'Diferencia', 'Estado', 'Observación'];
+    ...MEDIOS.map(m => c.por_medio[m]?.total ?? 0), c.total_retiros, c.efectivo_esperado, c.efectivo_contado ?? '', c.diferencia ?? '', c.estado === 'abierta' ? 'abierta' : 'cerrada', c.observacion_cierre ?? '', c.primer_conteo?.efectivo_contado ?? '', c.cantidad_conteos ?? 0, c.conteo_cambio ? 'Sí' : 'No'];
+  const encabezado = ['Fecha', 'Evento', 'Abrió', 'Base', ...MEDIOS.map(m => `Ventas ${MEDIO_PAGO_LABEL[m]}`), 'Retiros', 'Esperado', 'Contado (final)', 'Diferencia', 'Estado', 'Observación', 'Primer conteo', 'Cantidad de conteos', 'Conteo cambió'];
   const exportarLista = async () => {
     try {
       const todas = await cargar(500);
@@ -70,7 +73,9 @@ export function CajasAdminPage() {
       csvRow(['Carpa — Detalle de caja']), csvRow(encabezado), csvRow(filaCsv(c)), '',
       csvRow(['Ventas']), csvRow(['N°', 'Fecha', 'Medio de pago', 'Total', 'Anulada', 'Motivo anulación']),
       ...d.ventas.map(v => csvRow([v.id, fmtFechaHora(v.fecha), MEDIO_PAGO_LABEL[v.medio_pago], v.total, v.anulada ? 'Sí' : 'No', v.motivo_anulacion ?? ''])), '',
-      csvRow(['Retiros']), csvRow(['Fecha', 'Monto', 'Motivo']), ...d.retiros.map(x => csvRow([fmtFechaHora(x.fecha), x.monto, x.motivo])),
+      csvRow(['Retiros']), csvRow(['Fecha', 'Monto', 'Motivo']), ...d.retiros.map(x => csvRow([fmtFechaHora(x.fecha), x.monto, x.motivo])), '',
+      csvRow(['Conteos de efectivo (todos los enviados al cerrar)']), csvRow(['Fecha', 'Usuario', 'Contado', 'Esperado en ese momento', 'Diferencia', 'Resultado', 'Observación']),
+      ...d.conteos.map(k => csvRow([fmtFechaHora(k.fecha), k.nombre ?? '', k.efectivo_contado, k.efectivo_esperado, k.diferencia, RESULTADO[k.resultado], k.observacion ?? ''])),
     ]);
   };
 
@@ -88,7 +93,7 @@ export function CajasAdminPage() {
         <div className="overflow-x-auto rounded-xl border border-gray-200 shadow-sm">
           <table className="w-full text-sm" data-testid="tabla-cajas">
             <thead className="bg-gray-50 text-xs text-gray-500 uppercase"><tr>
-              {['Fecha', 'Abrió', 'Base', ...MEDIOS.map(m => MEDIO_PAGO_LABEL[m]), 'Retiros', 'Esperado', 'Contado', 'Diferencia', 'Estado', 'Observación'].map(h => <th key={h} className="px-3 py-3 text-left font-medium whitespace-nowrap">{h}</th>)}
+              {['Fecha', 'Abrió', 'Base', ...MEDIOS.map(m => MEDIO_PAGO_LABEL[m]), 'Retiros', 'Esperado', 'Contado (final)', 'Diferencia', 'Estado', 'Observación'].map(h => <th key={h} className="px-3 py-3 text-left font-medium whitespace-nowrap">{h}</th>)}
             </tr></thead>
             <tbody className="divide-y divide-gray-100">
               {cajas.length === 0 && <tr><td colSpan={14} className="px-4 py-10 text-center text-gray-400"><Landmark className="mx-auto mb-2 opacity-30" />Sin cajas</td></tr>}
@@ -100,7 +105,8 @@ export function CajasAdminPage() {
                   {MEDIOS.map(m => <td key={m} className="px-3 py-2 text-right">${fmtMonto(c.por_medio[m]?.total ?? 0)}</td>)}
                   <td className="px-3 py-2 text-right">${fmtMonto(c.total_retiros)}</td>
                   <td className="px-3 py-2 text-right font-medium">${fmtMonto(c.efectivo_esperado)}</td>
-                  <td className="px-3 py-2 text-right">{c.efectivo_contado === null ? '—' : `$${fmtMonto(c.efectivo_contado)}`}</td>
+                  <td className="px-3 py-2 text-right">{c.efectivo_contado === null ? '—' : `$${fmtMonto(c.efectivo_contado)}`}
+                    {c.conteo_cambio && c.primer_conteo && <span className="block text-xs text-amber-700 bg-amber-50 rounded px-1" data-testid="conteo-cambio" title="El conteo final es distinto del primero">1.º conteo ${fmtMonto(c.primer_conteo.efectivo_contado)}</span>}</td>
                   <td className={`px-3 py-2 text-right font-medium ${(c.diferencia ?? 0) !== 0 ? 'text-red-600' : ''}`}>{c.diferencia === null ? '—' : fmtDif(c.diferencia)}</td>
                   <td className="px-3 py-2">{c.estado === 'abierta' ? <span className="text-xs bg-emerald-50 text-emerald-700 px-2 py-0.5 rounded-full">Abierta</span> : <span className="text-xs bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full">Cerrada{c.veces_reabierta > 0 ? ` (reabierta ${c.veces_reabierta}×)` : ''}</span>}</td>
                   <td className="px-3 py-2 text-gray-500 max-w-[14rem] truncate">{c.observacion_cierre ?? ''}</td>
@@ -140,6 +146,26 @@ function DetalleCaja({ d, onClose, onCambio, onExportar, puedeReabrir }: { d: De
             <span>Diferencia: {c.diferencia === null ? '—' : <b>{fmtDif(c.diferencia)}</b>}</span><span>Total vendido: ${fmtMonto(c.total_ventas)}</span>
           </div>
           {c.observacion_cierre && <p className="text-gray-600">Observación: {c.observacion_cierre}</p>}
+          {d.conteos.length > 0 && (
+            <div data-testid="conteos">
+              <h3 className="font-medium mb-1">Conteos de efectivo ({d.conteos.length})</h3>
+              {c.conteo_cambio && c.primer_conteo && (
+                <p className="mb-2 rounded-lg bg-amber-50 border border-amber-300 px-3 py-1.5 text-amber-900" data-testid="aviso-conteo-cambio">
+                  El conteo cambió: el primero fue ${fmtMonto(c.primer_conteo.efectivo_contado)} y el final ${fmtMonto(c.efectivo_contado ?? 0)}.
+                </p>
+              )}
+              <table className="w-full text-xs"><tbody>{d.conteos.map((k, i) => (
+                <tr key={k.id} className="border-b border-gray-100">
+                  <td className="py-1 text-gray-400">{i === 0 ? '1.º' : i === d.conteos.length - 1 ? 'Último' : ''}</td>
+                  <td>{fmtFechaHora(k.fecha)}</td><td>{k.nombre ?? ''}</td>
+                  <td className="text-right">contó ${fmtMonto(k.efectivo_contado)}</td>
+                  <td className="text-right">esperado ${fmtMonto(k.efectivo_esperado)}</td>
+                  <td className="text-right">{fmtDif(k.diferencia)}</td>
+                  <td className="pl-3 text-gray-500">{RESULTADO[k.resultado]}{k.observacion ? ` · ${k.observacion}` : ''}</td>
+                </tr>
+              ))}</tbody></table>
+            </div>
+          )}
           <div><h3 className="font-medium mb-1">Ventas ({d.ventas.length})</h3>
             <table className="w-full text-xs"><tbody>{d.ventas.map(v => (
               <tr key={v.id} className={`border-b border-gray-100 ${v.anulada ? 'opacity-50 line-through' : ''}`}><td className="py-1">#{String(v.id).padStart(6, '0')}</td><td>{fmtFechaHora(v.fecha)}</td><td>{MEDIO_PAGO_LABEL[v.medio_pago]}</td><td className="text-right">${fmtMonto(v.total)}</td><td className="text-right no-underline">{v.anulada ? `Anulada: ${v.motivo_anulacion ?? ''}` : ''}</td></tr>

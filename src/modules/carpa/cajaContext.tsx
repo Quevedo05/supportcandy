@@ -23,6 +23,8 @@ export interface CajaCompleta {
   cerrada_en: string | null; nombre_cierre: string | null;
   por_medio: PorMedio; total_ventas: number; total_retiros: number; efectivo_esperado: number;
   efectivo_contado: number | null; diferencia: number | null; observacion_cierre: string | null;
+  // Solo en la pantalla Cajas (admin)
+  primer_conteo?: { efectivo_contado: number; nombre: string | null; fecha: string } | null; cantidad_conteos?: number; conteo_cambio?: boolean;
 }
 
 interface Ctx { caja: CajaActual | null; cargando: boolean; recargar: () => Promise<void> }

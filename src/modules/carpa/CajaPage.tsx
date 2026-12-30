@@ -85,6 +85,7 @@ function CerrarCaja({ onCerrada }: { onCerrada: (c: CajaCompleta) => void }) {
     <form onSubmit={cerrar} className="bg-white border border-gray-200 rounded-xl shadow-sm p-5" data-testid="form-cerrar-caja">
       <h3 className="font-semibold text-gray-900 flex items-center gap-2 mb-1"><Lock size={16} /> Cerrar caja</h3>
       <p className="text-sm text-gray-500 mb-3">Contá el efectivo que hay en la caja e ingresalo. Después se muestra la diferencia.</p>
+      <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5 mb-3" data-testid="aviso-conteo">Este conteo queda registrado (con tu usuario y la hora), aunque después lo corrijas.</p>
       <label className="block text-sm font-medium text-gray-700 mb-1">Efectivo contado *</label>
       <input className={inputCls()} value={contado} onChange={e => { setContado(e.target.value); setDif(null); }} inputMode="decimal" placeholder="0" disabled={guardando} />
       {dif && (
