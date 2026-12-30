@@ -122,7 +122,23 @@ Todas con el backend en **`TZ=UTC`** (como producción; la PC de desarrollo est�
 
 **Convención de fechas:** `carpa_ventas.fecha` y `carpa_movimientos.fecha` guardan la hora de pared argentina; las cargas de stock, mermas y ajustes ya no usan `NOW()` de MySQL (dependía de la zona del servidor de base de datos).
 
-**Observado, sin corregir:** en Resumen, si se cambian "Desde" y "Hasta" muy seguido, no se descartan las respuestas viejas (la última en llegar gana); en la prueba apareció una vez. Se resuelve con "Consultar".
+## Selector de evento, cerrados en solo lectura y respuestas viejas (2026-12-29)
+
+`TZ=UTC`, MySQL 8.0.46 portable; evento **A** cerrado (2 ventas válidas = $450, una anulada, carga y merma) y evento **B** activo ($1.000 en la prueba de API; $600 en la de pantalla).
+
+| # | Prueba | Estado | Detalle |
+|---|---|---|---|
+| S1 | Resumen / Historial / Ventas por `?evento_id=`: totales sin mezclar | ✅ PASA | A = $450 (2 ventas; productos y medios sin la anulada ni lo de B); B = $1.000 (3 ventas); sin `evento_id` = el activo; A con el rango de B → 0 y B con el rango de A → 0; los movimientos devueltos son todos del evento pedido y coinciden con el conteo en la base |
+| S2 | `evento_id` inválido (`abc`, `0`, `-1`, `1.5`, `1;DROP`, `99999999999`) → 400; inexistente → 404 | ✅ PASA | |
+| S3 | Evento cerrado rechazado por API (`409 EVENTO_CERRADO`): venta, merma, ajuste, lote, producto con carga, anular movimiento (carga y merma), anular venta, reabrir, renombrar y cambiar fechas | ✅ PASA | 12 intentos; el conteo de ventas, anuladas, movimientos, anulados, productos y el hash de eventos son idénticos antes y después |
+| S4 | El activo sigue operando (con y sin `evento_id`); cerrar el activo funciona | ✅ PASA | venta, merma, reposición, producto con carga y anulaciones en B; con A y B cerrados: vender → 400 sin `evento_id` y 409 con él |
+| S5 | Pantalla (Chrome real, navegador en UTC): el selector arranca en el activo; cerrado = aviso de solo lectura, sin botones "Anular", rango del evento | ✅ PASA | Resumen e Historial |
+| S6 | CSV con el nombre del evento | ✅ PASA | Resumen: `Evento;"Feria Vieja ""A""";cerrado`, total 450 / 2 ventas, archivo `carpa_resumen_Feria_Vieja_A_<desde>_<hasta>.csv`; Historial: todas las filas del evento y ninguna de otro, `carpa_historial_Feria_Vieja_A.csv` |
+| S7 | Respuestas viejas en Resumen: se pide A (respuesta demorada 2,5 s) y enseguida B; se cambia el rango con un pedido lento en vuelo | ✅ PASA | se sigue viendo y exportando B / el último rango; quitando el descarte las pruebas fallan; mientras llega la respuesta no se ofrece "Exportar" |
+
+## `deploy.sh` (2026-12-29)
+
+Probado contra un repo origen y un "servidor" simulados (con `npm`, `curl` y `pm2` de mentira): camino feliz; confirmación negada; cambio de `package.json`; cambio de base (DDL y `.sql`) con y sin `--acepto-cambio-de-base`; `VITE_API_URL` a `localhost` o ausente; build con `localhost`; build que falla; `/api/health` caído u `"omitidas"`; instancia PM2 caída; Apache sirviendo el bundle viejo (vuelve solo a la web anterior); archivo inesperado en `git status`; nada nuevo para subir; y un `pull` que reemplaza `deploy.sh` a mitad de corrida. **No se probó contra el servidor real** (`sudo`, PM2 y Apache reales).  
 
 ## Pendiente (necesita la impresora / el puesto real)
 

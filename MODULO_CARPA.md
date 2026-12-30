@@ -132,6 +132,8 @@ CREATE TABLE IF NOT EXISTS carpa_movimientos (
 - **Hora de Argentina en todo.** El evento empieza a las **00:00** y termina a las **23:59:59** de Argentina (no de UTC). Las ventas y los movimientos guardan la **hora de pared argentina** (`YYYY-MM-DD HH:MM:SS`) sin conversión de zona; se muestran tal cual (`04/01/2027 13:43`) y cada una cuenta en su día argentino (Resumen, filtros, historial, CSV y comprobante), aunque el servidor esté en UTC. Los mensajes de fecha salen como `04/01/2027 13:43`.
 - **Evento que todavía no empezó:** no se pueden registrar ventas (`400`, `El evento empieza el 04/01/2027. Todavía no se pueden registrar ventas`; Vender muestra ese aviso y deshabilita "Confirmar venta"). La **carga de stock sí se permite** antes del inicio. Una venta "de ahora" después de la fecha de fin **no** se bloquea (para no frenar la caja); sí se rechaza una venta anterior cargada a mano con fecha posterior al fin.
 - **Venta anterior:** la fecha de la venta está oculta detrás de "Cargar una venta anterior". Al abrirla, el selector no deja elegir fechas futuras ni anteriores al inicio del evento (ni posteriores al fin); el servidor lo vuelve a validar. Una fecha sin zona se interpreta como hora argentina.
+- **Eventos cerrados: solo lectura.** Resumen e Historial tienen un selector de evento (por defecto el activo; si no hay activo, el más reciente). Un evento cerrado se puede consultar y exportar a CSV, pero no se vende, no se mueve stock, no se anula ni se edita/reabre. El backend lo rechaza también por API con `409` y `codigo: "EVENTO_CERRADO"`: ventas, movimientos, lote, producto con carga inicial, anular venta, anular movimiento y `PATCH /eventos/:id`. Las lecturas (`/resumen`, `/movimientos`, `/ventas`) aceptan `?evento_id=` (inválido → `400`, inexistente → `404`; sin él, el activo) y devuelven el `evento` consultado. Las escrituras aceptan `evento_id` opcional en el cuerpo: si no es el activo se rechazan. Cerrar el evento activo (`activo:false`) sigue funcionando.
+- **CSV con el nombre del evento.** Resumen: fila `Evento;<nombre>;activo|cerrado` y archivo `carpa_resumen_<evento>_<desde>_<hasta>.csv`. Historial: lo mismo con todas las páginas de los filtros mostrados y archivo `carpa_historial_<evento>.csv`. Lo mostrado y exportado es siempre de la consulta vigente: si cambian el evento o las fechas, las respuestas que llegan tarde se descartan.
 - **Editar el evento activo** (solo `admin`/`dev`, botón "Editar evento" en Inventario): nombre, lugar, fecha de inicio y de fin. No se puede dejar ventas (no anuladas) fuera del rango: si el nuevo inicio es posterior a la primera venta o el nuevo fin anterior a la última, se rechaza con un mensaje que indica la fecha. Renombrar o cerrar el evento nunca se bloquea.
 
 ## 6. API
@@ -147,7 +149,7 @@ Archivo `backend/routes/carpa.js`, montado en `/api/carpa`. Todas las rutas requ
 | POST | `/productos` | Alta |
 | PATCH | `/productos/:id` | Editar o desactivar |
 | POST | `/productos/importar` | Alta de varios, todo o nada |
-| GET | `/movimientos` | Historial con filtros y paginado |
+| GET | `/movimientos` | Historial con filtros y paginado (`?evento_id=` para uno cerrado) |
 | POST | `/movimientos` | Merma o ajuste |
 | POST | `/movimientos/lote` | Carga inicial o reposición |
 | POST | `/movimientos/:id/anular` | Anular |
@@ -155,7 +157,7 @@ Archivo `backend/routes/carpa.js`, montado en `/api/carpa`. Todas las rutas requ
 | GET | `/ventas/:id` | Detalle, para reimprimir |
 | POST | `/ventas` | Registrar |
 | POST | `/ventas/:id/anular` | Anular |
-| GET | `/resumen` | Totales por rango de fechas |
+| GET | `/resumen` | Totales por rango de fechas (`?evento_id=` para uno cerrado) |
 
 Ejemplo de `POST /ventas`:
 ```json

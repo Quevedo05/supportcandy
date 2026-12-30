@@ -7,6 +7,20 @@ Backend: `supportcandy-api` en PM2 (cluster, puerto 4000). **Frontend: lo sirve 
 
 > **Hacer este deploy fuera del horario de uso.** Durante el `npm run build` (paso 3.4) la web puede fallar o verse en blanco: Vite vacía `dist/` al empezar y recién lo completa al terminar (1–2 minutos o más en el servidor). Además el reinicio del backend (3.5) puede cortar la API unos segundos (menos con `pm2 reload`).
 
+## Deploy con script (`deploy.sh`)
+
+`deploy.sh` (en la raíz del repo) automatiza las secciones 1.0, 1.6, 3.2, 3.3, 3.4, 3.4.1, 3.5 y 4.4 con las mismas reglas. **No hace el dump de la base (2.1)**: se hace antes, a mano.
+
+```bash
+cd /var/www/sistema && bash deploy.sh
+```
+
+- Muestra los commits que suben y pide escribir `si`.
+- **Frena** si cambia `package.json`/`package-lock.json`/`vite.config.ts` o la base (`backend/db/`, `*.sql`, DDL en `backend/`). Si el cambio de base es lo esperado (por ejemplo, las tablas `carpa_*` de este deploy), se repite con `--acepto-cambio-de-base` y pide escribir «hay backup de la base».
+- Compila en `dist_nuevo`, controla URL de producción, `localhost` y permisos de `www-data`; hace `pm2 reload`; controla `/api/health` por la URL pública; recién ahí cambia `dist` (la anterior queda en `/var/backups/deploy_sistema_<fecha>/dist_anterior`).
+- Si algo falla, la web no se cambia y el script imprime cómo volver atrás (equivale a la sección 5). Nunca usa `git clean` ni toca `backend/uploads`.
+- Todo está dentro de una función `main`: el `pull` puede reemplazar `deploy.sh` mientras corre.
+
 ## Estado verificado de producción (2026-12-29)
 
 - MySQL **8.0.46**.

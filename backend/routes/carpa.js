@@ -88,6 +88,53 @@ function normEvento(ev) {
   return ev ? { ...ev, fecha_inicio: ymd(ev.fecha_inicio), fecha_fin: ymd(ev.fecha_fin) } : ev;
 }
 
+// ── Eventos: lectura (cualquiera) y escritura (solo el activo) ────────────────
+const msgCerrado = (ev) => `El evento "${ev.nombre}" está cerrado: es de solo lectura (no se vende, no se mueve stock y no se anula).`;
+const resCerrado = (res, ev) => res.status(409).json({ error: msgCerrado(ev), codigo: 'EVENTO_CERRADO' });
+
+// Lecturas: ?evento_id=N consulta cualquier evento (activo o cerrado); sin él, el activo.
+// Devuelve { ev } (ev puede ser null si no hay activo) o { fin: true } si ya respondió con error.
+async function eventoDeLectura(req, res) {
+  const raw = req.query.evento_id;
+  if (raw === undefined || raw === '') {
+    const [[ev]] = await pool.query('SELECT * FROM carpa_eventos WHERE activo = 1 ORDER BY id DESC LIMIT 1');
+    return { ev: ev ? normEvento(ev) : null };
+  }
+  if (!/^\d{1,10}$/.test(String(raw)) || Number(raw) < 1) {
+    res.status(400).json({ error: 'evento_id inválido.' });
+    return { fin: true };
+  }
+  const [[ev]] = await pool.query('SELECT * FROM carpa_eventos WHERE id = ?', [Number(raw)]);
+  if (!ev) { res.status(404).json({ error: 'Evento no encontrado.' }); return { fin: true }; }
+  return { ev: normEvento(ev) };
+}
+
+// Escrituras (vender, mover stock, cargar): solo sobre el evento ACTIVO. Si el pedido trae evento_id y
+// ese evento está cerrado → 409 EVENTO_CERRADO. Devuelve el evento activo (crudo) o null si ya respondió.
+async function eventoActivoParaEscribir(req, res, { pedirActivo = true } = {}) {
+  const [[act]] = await pool.query('SELECT * FROM carpa_eventos WHERE activo = 1 ORDER BY id DESC LIMIT 1');
+  const pedido = req.body?.evento_id;
+  if (pedido !== undefined && pedido !== null && pedido !== '') {
+    if (!/^\d{1,10}$/.test(String(pedido)) || Number(pedido) < 1) { res.status(400).json({ error: 'evento_id inválido.' }); return null; }
+    if (!act || Number(pedido) !== act.id) {
+      const [[otro]] = await pool.query('SELECT * FROM carpa_eventos WHERE id = ?', [Number(pedido)]);
+      if (!otro) { res.status(404).json({ error: 'Evento no encontrado.' }); return null; }
+      resCerrado(res, otro); return null;
+    }
+  }
+  if (!act) {
+    if (pedirActivo) res.status(400).json({ error: 'No hay evento activo.' });
+    return null;
+  }
+  return act;
+}
+
+// Anulaciones por id: el evento de la fila tiene que seguir activo (se lee dentro de la transacción).
+async function eventoCerradoDe(conn, eventoId) {
+  const [[ev]] = await conn.query('SELECT id, nombre, activo FROM carpa_eventos WHERE id = ? FOR SHARE', [eventoId]);
+  return ev && !Number(ev.activo) ? ev : null;
+}
+
 // ── Fase 2 — health check ─────────────────────────────────────────────────────
 router.get('/ping', autenticar, soloCarpa, (_req, res) => {
   res.json({ ok: true, modulo: 'carpa' });
@@ -133,6 +180,7 @@ router.patch('/eventos/:id', autenticar, soloCarpa, soloAdminCarpa, async (req, 
     const { id } = req.params;
     const [[ev]] = await pool.query('SELECT * FROM carpa_eventos WHERE id = ?', [id]);
     if (!ev) return res.status(404).json({ error: 'Evento no encontrado.' });
+    if (!Number(ev.activo)) return resCerrado(res, ev);   // un evento cerrado no se edita ni se reabre
 
     const evN = normEvento(ev);
     const { nombre, lugar, fecha_inicio, fecha_fin, activo } = req.body;
@@ -228,7 +276,8 @@ router.post('/productos', autenticar, soloCarpa, async (req, res) => {
       return res.status(400).json({ error: 'La cantidad que llevan ahora debe ser un número entero de 0 o más.' });
     let eventoId = null;
     if (cant > 0) {
-      const [[ev]] = await pool.query('SELECT id FROM carpa_eventos WHERE activo = 1 LIMIT 1');
+      const ev = await eventoActivoParaEscribir(req, res, { pedirActivo: false });
+      if (res.headersSent) return;
       if (!ev) return res.status(400).json({ error: 'No hay evento activo: no se puede cargar stock. Creá el evento primero o dejá la cantidad en 0.' });
       eventoId = ev.id;
     }
@@ -363,8 +412,9 @@ router.post('/productos/importar', autenticar, soloCarpa, async (req, res) => {
 // ═══════════════════════════════════════════════════════════════════════════════
 router.get('/movimientos', autenticar, soloCarpa, async (req, res) => {
   try {
-    const [[ev]] = await pool.query('SELECT id FROM carpa_eventos WHERE activo = 1 LIMIT 1');
-    if (!ev) return res.json({ movimientos: [], total: 0 });
+    const { ev, fin } = await eventoDeLectura(req, res);
+    if (fin) return;
+    if (!ev) return res.json({ movimientos: [], total: 0, evento: null });
 
     const { producto_id, tipo, fecha_desde, fecha_hasta, page = 1, limit = 50 } = req.query;
     const cond = ['m.evento_id = ?'];
@@ -388,7 +438,7 @@ router.get('/movimientos', autenticar, soloCarpa, async (req, res) => {
        LIMIT ? OFFSET ?`,
       [...params, parseInt(limit), offset]
     );
-    res.json({ movimientos, total });
+    res.json({ movimientos, total, evento: ev });
   } catch (err) {
     console.error('[GET /carpa/movimientos]', err);
     res.status(500).json({ error: 'Error interno del servidor' });
@@ -398,8 +448,8 @@ router.get('/movimientos', autenticar, soloCarpa, async (req, res) => {
 // POST /movimientos — merma o ajuste (un solo producto)
 router.post('/movimientos', autenticar, soloCarpa, async (req, res) => {
   try {
-    const [[ev]] = await pool.query('SELECT id FROM carpa_eventos WHERE activo = 1 LIMIT 1');
-    if (!ev) return res.status(400).json({ error: 'No hay evento activo.' });
+    const ev = await eventoActivoParaEscribir(req, res);
+    if (!ev) return;
 
     const { producto_id, tipo, cantidad, signo, observacion } = req.body;
     if (!['merma', 'ajuste'].includes(tipo))
@@ -454,8 +504,8 @@ router.post('/movimientos', autenticar, soloCarpa, async (req, res) => {
 // POST /movimientos/lote — carga inicial o reposición (múltiples productos)
 router.post('/movimientos/lote', autenticar, soloCarpa, async (req, res) => {
   try {
-    const [[ev]] = await pool.query('SELECT id FROM carpa_eventos WHERE activo = 1 LIMIT 1');
-    if (!ev) return res.status(400).json({ error: 'No hay evento activo.' });
+    const ev = await eventoActivoParaEscribir(req, res);
+    if (!ev) return;
 
     const { tipo, items, observacion } = req.body;
     if (!['carga_inicial', 'reposicion'].includes(tipo))
@@ -508,6 +558,8 @@ router.post('/movimientos/:id/anular', autenticar, soloCarpa, async (req, res) =
       if (!mov) { await conn.rollback(); return res.status(404).json({ error: 'Movimiento no encontrado.' }); }
       if (mov.anulado) { await conn.rollback(); return res.status(400).json({ error: 'El movimiento ya está anulado.' }); }
       if (mov.venta_id) { await conn.rollback(); return res.status(400).json({ error: 'Los movimientos de venta se anulan anulando la venta.' }); }
+      const cerrado = await eventoCerradoDe(conn, mov.evento_id);
+      if (cerrado) { await conn.rollback(); return resCerrado(res, cerrado); }
 
       // Si era carga/reposición (cantidad positiva), anularla resta ese stock → no puede quedar negativo
       if (Number(mov.cantidad) > 0) {
@@ -578,8 +630,9 @@ async function buildVentaResponse(ventaId) {
 // GET /ventas — lista ventas del evento activo
 router.get('/ventas', autenticar, soloCarpa, async (req, res) => {
   try {
-    const [[ev]] = await pool.query('SELECT id FROM carpa_eventos WHERE activo = 1 LIMIT 1');
-    if (!ev) return res.json({ ventas: [], total: 0 });
+    const { ev, fin } = await eventoDeLectura(req, res);
+    if (fin) return;
+    if (!ev) return res.json({ ventas: [], total: 0, evento: null });
 
     const { page = 1, limit = 20 } = req.query;
     const offset = (parseInt(page) - 1) * parseInt(limit);
@@ -594,6 +647,7 @@ router.get('/ventas', autenticar, soloCarpa, async (req, res) => {
     res.json({
       ventas: ventas.map(v => ({ ...v, total: Number(v.total) })),
       total: Number(total),
+      evento: ev,
     });
   } catch (err) {
     console.error('[GET /carpa/ventas]', err);
@@ -617,8 +671,8 @@ router.get('/ventas/:id', autenticar, soloCarpa, async (req, res) => {
 // POST /ventas — registrar venta
 router.post('/ventas', autenticar, soloCarpa, async (req, res) => {
   try {
-    const [[evRaw]] = await pool.query('SELECT * FROM carpa_eventos WHERE activo = 1 LIMIT 1');
-    if (!evRaw) return res.status(400).json({ error: 'No hay evento activo.' });
+    const evRaw = await eventoActivoParaEscribir(req, res);
+    if (!evRaw) return;
     const ev = normEvento(evRaw);
 
     const { clave_cliente, medio_pago, fecha, items } = req.body;
@@ -782,6 +836,8 @@ router.post('/ventas/:id/anular', autenticar, soloCarpa, async (req, res) => {
 
       const [[venta]] = await conn.query('SELECT * FROM carpa_ventas WHERE id = ? FOR UPDATE', [id]);
       if (!venta) { await conn.rollback(); return res.status(404).json({ error: 'Venta no encontrada.' }); }
+      const cerrado = await eventoCerradoDe(conn, venta.evento_id);
+      if (cerrado) { await conn.rollback(); return resCerrado(res, cerrado); }
       if (Number(venta.anulada)) { await conn.rollback(); return res.status(400).json({ error: 'La venta ya está anulada.' }); }
 
       await conn.query(
@@ -813,7 +869,8 @@ router.post('/ventas/:id/anular', autenticar, soloCarpa, async (req, res) => {
 // ═══════════════════════════════════════════════════════════════════════════════
 router.get('/resumen', autenticar, soloCarpa, async (req, res) => {
   try {
-    const [[ev]] = await pool.query('SELECT id FROM carpa_eventos WHERE activo = 1 LIMIT 1');
+    const { ev, fin } = await eventoDeLectura(req, res);
+    if (fin) return;
     if (!ev) return res.json({ resumen: null });
 
     const { fecha_desde, fecha_hasta } = req.query;
@@ -862,6 +919,7 @@ router.get('/resumen', autenticar, soloCarpa, async (req, res) => {
 
     res.json({
       periodo: { desde: fecha_desde || null, hasta: fecha_hasta || null },
+      evento: ev,
       resumen: {
         total_general: Number(total_general),
         total_ventas:  Number(total_ventas),

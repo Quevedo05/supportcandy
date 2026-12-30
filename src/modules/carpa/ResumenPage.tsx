@@ -1,8 +1,11 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { BarChart2, Download, Loader2, TrendingUp, Calendar, ShoppingBag } from 'lucide-react';
-import type { MedioPago } from './carpa.types';
+import type { MedioPago, CarpaEvento } from './carpa.types';
 import { MEDIO_PAGO_LABEL } from './carpa.types';
 import { ahoraAR } from './fechas';
+import { csvRow, descargarCSV, slugArchivo } from './csv';
+import { useEventos } from './useEventos';
+import { SelectorEvento, AvisoCerrado } from './SelectorEvento';
 
 const API = (import.meta.env as Record<string, string>).VITE_API_URL;
 
@@ -20,19 +23,6 @@ function fmtFecha(s: string) {
   if (!s) return '';
   const p = String(s).slice(0, 10).split('-');
   return `${p[2]}/${p[1]}/${p[0]}`;
-}
-
-// Neutraliza inyección de fórmulas CSV; formato decimal con coma para Excel es-AR
-function csvCell(val: string | number): string {
-  if (typeof val === 'number') {
-    return Number.isInteger(val) ? String(val) : val.toFixed(2).replace('.', ',');
-  }
-  const s = String(val ?? '');
-  if (/^[=+\-@]/.test(s)) return "'" + s;
-  if (s.includes(';') || s.includes('"') || s.includes('\n') || s.includes('\r')) {
-    return '"' + s.replace(/"/g, '""') + '"';
-  }
-  return s;
 }
 
 interface DiaRow     { fecha: string; total: number; ventas: number; }
@@ -80,75 +70,111 @@ function Tabla({ titulo, Icon, headers, totalRow, children }: {
 }
 
 // ── ResumenPage ───────────────────────────────────────────────────────────────
+// Qué se consultó: evento + rango. Los datos mostrados y exportados son SIEMPRE de esta consulta.
+interface Consulta { eventoId: number; desde: string; hasta: string; }
+interface Cargado extends Consulta { evento: CarpaEvento; resumen: ResumenData; }
+
 export function ResumenPage() {
   const hoy = ahoraAR().dia;   // día de Argentina (no el UTC de toISOString)
+  const { eventos, error: errorEventos, porDefecto } = useEventos();
 
+  const [eventoId, setEventoId] = useState<number | null>(null);
   const [desde, setDesde]       = useState(hoy.slice(0, 7) + '-01');
   const [hasta, setHasta]       = useState(hoy);
-  const [data, setData]         = useState<ResumenData | null>(null);
-  const [sinEvento, setSinEvento] = useState(false);
+  const [cargado, setCargado]   = useState<Cargado | null>(null);
   const [loading, setLoading]   = useState(false);
   const [error, setError]       = useState('');
+  const pedido = useRef(0);   // número de la última consulta lanzada: las respuestas de otras se descartan
 
-  const cargar = useCallback(async () => {
+  // Evento por defecto: el activo (o el más reciente si no hay activo)
+  useEffect(() => {
+    if (eventoId === null && porDefecto) {
+      setEventoId(porDefecto.id);
+      if (Number(porDefecto.activo) !== 1) rangoDe(porDefecto);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [porDefecto]);
+
+  // Un evento cerrado se consulta por defecto en todo su rango; el activo conserva el rango del mes
+  function rangoDe(ev: CarpaEvento) {
+    setDesde(ev.fecha_inicio);
+    setHasta(ev.fecha_fin && ev.fecha_fin < hoy ? ev.fecha_fin : hoy);
+  }
+  function elegirEvento(id: number) {
+    setEventoId(id);
+    const ev = eventos?.find(e => e.id === id);
+    if (ev) {
+      if (Number(ev.activo) === 1) { setDesde(hoy.slice(0, 7) + '-01'); setHasta(hoy); }
+      else rangoDe(ev);
+    }
+  }
+
+  async function cargar() {
+    if (eventoId === null) return;
+    const n = ++pedido.current;
+    const consulta: Consulta = { eventoId, desde, hasta };
     setLoading(true);
     setError('');
     try {
       const q = new URLSearchParams();
+      q.set('evento_id', String(eventoId));
       if (desde) q.set('fecha_desde', desde);
       if (hasta) q.set('fecha_hasta', hasta);
       const r = await fetch(`${API}/carpa/resumen?${q}`, { headers: authHeaders() });
       const d = await r.json();
-      if (!r.ok) { setError(d.error ?? 'Error al cargar.'); return; }
-      if (d.resumen === null) { setSinEvento(true); setData(null); }
-      else { setSinEvento(false); setData(d.resumen); }
-    } catch { setError('Error de conexión.'); }
-    finally { setLoading(false); }
-  }, [desde, hasta]);
+      if (n !== pedido.current) return;               // llegó tarde: ya se pidió otra cosa
+      if (!r.ok) { setCargado(null); setError(d.error ?? 'Error al cargar.'); return; }
+      if (d.resumen === null || !d.evento) { setCargado(null); return; }
+      setCargado({ ...consulta, evento: d.evento, resumen: d.resumen });
+    } catch {
+      if (n === pedido.current) { setCargado(null); setError('Error de conexión.'); }
+    } finally {
+      if (n === pedido.current) setLoading(false);
+    }
+  }
 
-  useEffect(() => { cargar(); }, [cargar]);
+  useEffect(() => { cargar(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [eventoId, desde, hasta]);
+
+  // Solo se muestra / exporta lo que corresponde EXACTAMENTE a los filtros elegidos ahora
+  const vigente = cargado !== null && cargado.eventoId === eventoId && cargado.desde === desde && cargado.hasta === hasta;
+  const data = vigente ? cargado.resumen : null;
+  const eventoSel = eventos?.find(e => e.id === eventoId) ?? null;
+  const cerrado = eventoSel !== null && Number(eventoSel.activo) !== 1;
 
   function exportarCSV() {
-    if (!data) return;
+    if (!cargado || !vigente || loading) return;
+    const { resumen, evento } = cargado;
     const lines: string[] = [];
-    const row = (...cells: (string | number)[]) => lines.push(cells.map(csvCell).join(';'));
+    const row = (...cells: (string | number)[]) => lines.push(csvRow(cells));
 
     row('Carpa — Resumen de ventas');
-    row('Período', desde || '(inicio)', 'hasta', hasta || '(hoy)');
-    row('Total vendido', data.total_general, 'Ventas', data.total_ventas);
+    row('Evento', evento.nombre, Number(evento.activo) === 1 ? 'activo' : 'cerrado');
+    row('Período', cargado.desde || '(inicio)', 'hasta', cargado.hasta || '(hoy)');
+    row('Total vendido', resumen.total_general, 'Ventas', resumen.total_ventas);
     lines.push('');
 
     lines.push('Por día');
     row('Fecha', 'Ventas', 'Total');
-    for (const d of data.por_dia) row(fmtFecha(d.fecha), d.ventas, d.total);
+    for (const d of resumen.por_dia) row(fmtFecha(d.fecha), d.ventas, d.total);
     lines.push('');
 
     lines.push('Por producto');
     row('Producto', 'Unidades', 'Total');
-    for (const p of data.por_producto) row(p.nombre, p.cantidad, p.total);
+    for (const p of resumen.por_producto) row(p.nombre, p.cantidad, p.total);
     lines.push('');
 
     lines.push('Por medio de pago');
     row('Medio de pago', 'Ventas', 'Total');
-    for (const m of data.por_medio_pago) row(MEDIO_PAGO_LABEL[m.medio_pago] ?? m.medio_pago, m.ventas, m.total);
+    for (const m of resumen.por_medio_pago) row(MEDIO_PAGO_LABEL[m.medio_pago] ?? m.medio_pago, m.ventas, m.total);
 
-    const csv = '﻿' + lines.join('\r\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url  = URL.createObjectURL(blob);
-    const a    = document.createElement('a');
-    a.href     = url;
-    a.download = `carpa_resumen_${desde}_${hasta}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    descargarCSV(`carpa_resumen_${slugArchivo(evento.nombre)}_${cargado.desde}_${cargado.hasta}.csv`, lines);
   }
 
-  if (sinEvento) {
+  if (eventos !== null && eventos.length === 0 && !errorEventos) {
     return (
       <div className="flex flex-col items-center justify-center py-24 text-gray-400">
         <BarChart2 size={48} className="mb-4 opacity-30" />
-        <p className="text-lg font-medium">No hay evento activo</p>
+        <p className="text-lg font-medium">No hay eventos</p>
       </div>
     );
   }
@@ -156,7 +182,10 @@ export function ResumenPage() {
   return (
     <div>
       {/* Controles */}
+      {errorEventos && <p className="text-sm text-red-600 mb-4 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{errorEventos}</p>}
+      {cerrado && eventoSel && <AvisoCerrado nombre={eventoSel.nombre} />}
       <div className="flex flex-wrap items-end gap-3 mb-6">
+        {eventos && eventos.length > 0 && <SelectorEvento eventos={eventos} value={eventoId} onChange={elegirEvento} />}
         <div>
           <label className="block text-xs text-gray-500 mb-1">Desde</label>
           <input
@@ -172,7 +201,7 @@ export function ResumenPage() {
           />
         </div>
         <button
-          onClick={cargar} disabled={loading}
+          onClick={() => cargar()} disabled={loading || eventoId === null}
           className="flex items-center gap-2 px-4 py-2 bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-sm font-medium rounded-lg transition"
         >
           {loading ? <Loader2 size={14} className="animate-spin" /> : <TrendingUp size={14} />}
@@ -180,8 +209,8 @@ export function ResumenPage() {
         </button>
         {data !== null && (
           <button
-            onClick={exportarCSV}
-            className="flex items-center gap-2 px-4 py-2 border border-gray-300 hover:bg-gray-50 text-sm rounded-lg transition"
+            onClick={exportarCSV} disabled={loading}
+            className="flex items-center gap-2 px-4 py-2 border border-gray-300 hover:bg-gray-50 disabled:opacity-50 text-sm rounded-lg transition"
           >
             <Download size={14} /> Exportar CSV
           </button>
@@ -196,7 +225,7 @@ export function ResumenPage() {
         </div>
       )}
 
-      {!loading && data !== null && (
+      {!loading && data !== null && vigente && (
         <>
           {/* Tarjetas */}
           <div className="grid grid-cols-2 gap-4 mb-6">

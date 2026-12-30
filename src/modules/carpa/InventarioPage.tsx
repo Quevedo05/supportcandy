@@ -1,9 +1,12 @@
-import { useState, useEffect, useCallback } from 'react';
-import { Plus, Upload, Package, RotateCcw, AlertTriangle, Trash2, ChevronDown, X, Loader2, Search } from 'lucide-react';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { Plus, Upload, Package, RotateCcw, AlertTriangle, Trash2, ChevronDown, X, Loader2, Search, Download } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import type { CarpaEvento, CarpaProducto, CarpaMovimiento, TipoMovimiento } from './carpa.types';
 import { TIPO_LABEL } from './carpa.types';
 import { fmtDia, fmtFechaHora } from './fechas';
+import { csvRow, descargarCSV, slugArchivo } from './csv';
+import { useEventos } from './useEventos';
+import { SelectorEvento, AvisoCerrado } from './SelectorEvento';
 
 const API = (import.meta.env as Record<string, string>).VITE_API_URL;
 
@@ -534,30 +537,93 @@ function ModalAnular({ movId, onAnulado, onClose }: { movId: number; onAnulado: 
 }
 
 // ── Historial ─────────────────────────────────────────────────────────────────
+type FiltrosHist = { evento_id: string; producto_id: string; tipo: string; fecha_desde: string; fecha_hasta: string; page: number };
+const qsHist = (f: FiltrosHist) => {
+  const q = new URLSearchParams();
+  q.set('evento_id', f.evento_id);
+  if (f.producto_id) q.set('producto_id', f.producto_id);
+  if (f.tipo) q.set('tipo', f.tipo);
+  if (f.fecha_desde) q.set('fecha_desde', f.fecha_desde);
+  if (f.fecha_hasta) q.set('fecha_hasta', f.fecha_hasta);
+  return q;
+};
+
 function Historial({ productos }: { productos: CarpaProducto[] }) {
+  const { eventos, porDefecto } = useEventos();
   const [movs, setMovs] = useState<CarpaMovimiento[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
-  const [filtros, setFiltros] = useState({ producto_id: '', tipo: '', fecha_desde: '', fecha_hasta: '', page: 1 });
+  const [exportando, setExportando] = useState(false);
+  const [errorHist, setErrorHist] = useState('');
+  const [filtros, setFiltros] = useState<FiltrosHist>({ evento_id: '', producto_id: '', tipo: '', fecha_desde: '', fecha_hasta: '', page: 1 });
+  // Filtros de los datos que se están mostrando (para exportar exactamente eso)
+  const [mostrado, setMostrado] = useState<{ filtros: FiltrosHist; evento: CarpaEvento } | null>(null);
   const [anularId, setAnularId] = useState<number | null>(null);
+  const pedido = useRef(0);   // las respuestas de consultas viejas se descartan
+
+  // Evento por defecto: el activo (o el más reciente si no hay activo)
+  useEffect(() => {
+    if (!filtros.evento_id && porDefecto) setFiltros(f => ({ ...f, evento_id: String(porDefecto.id), page: 1 }));
+  }, [porDefecto, filtros.evento_id]);
 
   const cargar = useCallback(async () => {
+    if (!filtros.evento_id) return;
+    const n = ++pedido.current;
+    const usados = filtros;
     setLoading(true);
+    setErrorHist('');
     try {
-      const q = new URLSearchParams();
-      if (filtros.producto_id) q.set('producto_id', filtros.producto_id);
-      if (filtros.tipo) q.set('tipo', filtros.tipo);
-      if (filtros.fecha_desde) q.set('fecha_desde', filtros.fecha_desde);
-      if (filtros.fecha_hasta) q.set('fecha_hasta', filtros.fecha_hasta);
-      q.set('page', String(filtros.page));
+      const q = qsHist(usados);
+      q.set('page', String(usados.page));
       const r = await fetch(`${API}/carpa/movimientos?${q}`, { headers: authHeaders() });
       const d = await r.json();
+      if (n !== pedido.current) return;
+      if (!r.ok) { setMovs([]); setTotal(0); setMostrado(null); setErrorHist(d.error ?? 'Error al cargar.'); return; }
       setMovs(d.movimientos ?? []);
       setTotal(d.total ?? 0);
-    } finally { setLoading(false); }
+      setMostrado(d.evento ? { filtros: usados, evento: d.evento } : null);
+    } catch {
+      if (n === pedido.current) setErrorHist('Error de conexión.');
+    } finally { if (n === pedido.current) setLoading(false); }
   }, [filtros]);
 
   useEffect(() => { cargar(); }, [cargar]);
+
+  const eventoSel = eventos?.find(e => String(e.id) === filtros.evento_id) ?? null;
+  const cerrado = eventoSel !== null && Number(eventoSel.activo) !== 1;
+
+  async function exportarCSV() {
+    if (!mostrado || loading) return;
+    const { filtros: f, evento } = mostrado;
+    setExportando(true);
+    setErrorHist('');
+    try {
+      const todos: CarpaMovimiento[] = [];
+      for (let page = 1; page <= 200; page++) {
+        const q = qsHist(f);
+        q.set('page', String(page)); q.set('limit', '500');
+        const r = await fetch(`${API}/carpa/movimientos?${q}`, { headers: authHeaders() });
+        const d = await r.json();
+        if (!r.ok) { setErrorHist(d.error ?? 'No se pudo exportar.'); return; }
+        todos.push(...(d.movimientos ?? []));
+        if (todos.length >= (d.total ?? 0) || !(d.movimientos ?? []).length) break;
+      }
+      const lines: string[] = [];
+      lines.push(csvRow(['Carpa — Historial de movimientos']));
+      lines.push(csvRow(['Evento', evento.nombre, Number(evento.activo) === 1 ? 'activo' : 'cerrado']));
+      lines.push(csvRow(['Filtros',
+        f.producto_id ? `Producto: ${productos.find(p => String(p.id) === f.producto_id)?.nombre ?? f.producto_id}` : 'Todos los productos',
+        f.tipo ? `Tipo: ${TIPO_LABEL[f.tipo as TipoMovimiento] ?? f.tipo}` : 'Todos los tipos',
+        `Desde: ${f.fecha_desde || '(inicio)'}`, `Hasta: ${f.fecha_hasta || '(fin)'}`]));
+      lines.push('');
+      lines.push(csvRow(['Fecha', 'Producto', 'Tipo', 'Cantidad', 'Observación', 'Anulado']));
+      for (const m of todos) {
+        lines.push(csvRow([fmtFechaHora(m.fecha), m.producto_nombre, TIPO_LABEL[m.tipo] ?? m.tipo, Number(m.cantidad), m.observacion ?? '', m.anulado ? 'Sí' : 'No']));
+      }
+      descargarCSV(`carpa_historial_${slugArchivo(evento.nombre)}.csv`, lines);
+    } catch { setErrorHist('Error de conexión.'); }
+    finally { setExportando(false); }
+  }
 
   const setF = (k: string, v: string) => setFiltros(f => ({ ...f, [k]: v, page: 1 }));
 
@@ -571,8 +637,17 @@ function Historial({ productos }: { productos: CarpaProducto[] }) {
 
   return (
     <div>
+      {cerrado && eventoSel && <AvisoCerrado nombre={eventoSel.nombre} />}
+      {errorHist && <p className="text-sm text-red-600 mb-3 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{errorHist}</p>}
       {/* Filtros */}
-      <div className="flex flex-wrap gap-3 mb-4">
+      <div className="flex flex-wrap items-end gap-3 mb-4">
+        {eventos && eventos.length > 0 && (
+          <SelectorEvento
+            eventos={eventos}
+            value={filtros.evento_id ? Number(filtros.evento_id) : null}
+            onChange={id => setFiltros(f => ({ ...f, evento_id: String(id), page: 1 }))}
+          />
+        )}
         <select className="px-3 py-2 border border-gray-300 rounded-lg text-sm" value={filtros.producto_id} onChange={e => setF('producto_id', e.target.value)}>
           <option value="">Todos los productos</option>
           {productos.map(p => <option key={p.id} value={p.id}>{p.nombre}</option>)}
@@ -586,6 +661,12 @@ function Historial({ productos }: { productos: CarpaProducto[] }) {
         <input type="date" className="px-3 py-2 border border-gray-300 rounded-lg text-sm" value={filtros.fecha_desde} onChange={e => setF('fecha_desde', e.target.value)} />
         <span className="self-center text-gray-400 text-sm">hasta</span>
         <input type="date" className="px-3 py-2 border border-gray-300 rounded-lg text-sm" value={filtros.fecha_hasta} onChange={e => setF('fecha_hasta', e.target.value)} />
+        <button
+          onClick={exportarCSV} disabled={!mostrado || loading || exportando}
+          className="flex items-center gap-2 px-4 py-2 border border-gray-300 hover:bg-gray-50 disabled:opacity-50 text-sm rounded-lg transition"
+        >
+          {exportando ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />} Exportar CSV
+        </button>
       </div>
 
       {loading ? (
@@ -624,12 +705,12 @@ function Historial({ productos }: { productos: CarpaProducto[] }) {
                     </td>
                     <td className="px-4 py-3 text-gray-500 max-w-xs truncate">{m.observacion ?? '—'}</td>
                     <td className="px-4 py-3">
-                      {!m.anulado && !m.venta_id && (
+                      {!cerrado && !m.anulado && !m.venta_id && (
                         <button onClick={() => setAnularId(m.id)} className="text-xs text-red-500 hover:text-red-700 hover:underline">
                           Anular
                         </button>
                       )}
-                      {m.anulado && <span className="text-xs text-gray-400 italic">Anulado</span>}
+                      {m.anulado ? <span className="text-xs text-gray-400 italic">Anulado</span> : null}
                     </td>
                   </tr>
                 ))}
