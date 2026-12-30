@@ -220,6 +220,11 @@ export function VenderPage() {
   // UI
   const [busqueda, setBusqueda] = useState('');
   const [categoriaActiva, setCategoriaActiva] = useState('');
+  // Lector de código de barras (USB, funciona como teclado): campo siempre enfocado
+  const escanerRef = useRef<HTMLInputElement>(null);
+  const [codigoEscaneo, setCodigoEscaneo] = useState('');
+  const [avisoEscaneo, setAvisoEscaneo] = useState<{ tipo: 'ok' | 'error'; texto: string } | null>(null);
+  const enfocarEscaner = useCallback(() => { escanerRef.current?.focus(); }, []);
   const [guardando, setGuardando] = useState(false);
   const [errVenta, setErrVenta] = useState('');
   const [imprimirAlConfirmar, setImprimirAlConfirmar] = useState(
@@ -252,6 +257,24 @@ export function VenderPage() {
 
   useEffect(() => { cargar(); }, [cargar]);
 
+  // El foco vuelve solo al lector cuando se carga la pantalla y cada vez que se pierde
+  useEffect(() => { if (!loading && eventoActivo) enfocarEscaner(); }, [loading, eventoActivo, enfocarEscaner]);
+  // Si nada tiene el foco (por ejemplo al cerrar un diálogo) y llega una tecla, el lector la recibe
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (anularId !== null || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (document.activeElement !== document.body) return;
+      if (e.key.length === 1 || e.key === 'Enter') enfocarEscaner();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [anularId, enfocarEscaner]);
+  useEffect(() => {
+    if (!avisoEscaneo || avisoEscaneo.tipo === 'error') return;
+    const t = setTimeout(() => setAvisoEscaneo(null), 2500);
+    return () => clearTimeout(t);
+  }, [avisoEscaneo]);
+
   // Operaciones de carrito
   const agregarAlCarrito = (p: CarpaProducto) => {
     setErrVenta('');
@@ -265,6 +288,21 @@ export function VenderPage() {
       }
       return [...prev, { producto_id: p.id, nombre: p.nombre, precio: Number(p.precio), stock_actual: stock, cantidad: 1 }];
     });
+  };
+
+  // Escaneo: suma 1 por lectura. Si el código no existe o no hay stock, avisa y deja el detalle intacto.
+  const escanear = (crudo: string) => {
+    const codigo = crudo.trim();
+    if (!codigo) return;
+    const p = productos.find(x => x.codigo_barras === codigo);
+    if (!p) { setAvisoEscaneo({ tipo: 'error', texto: `El código ${codigo} no corresponde a ningún producto.` }); return; }
+    if (!p.activo) { setAvisoEscaneo({ tipo: 'error', texto: `"${p.nombre}" está desactivado.` }); return; }
+    const stock = Number(p.stock_actual);
+    if (stock <= 0) { setAvisoEscaneo({ tipo: 'error', texto: `"${p.nombre}" no tiene stock.` }); return; }
+    const enCarrito = carrito.find(it => it.producto_id === p.id)?.cantidad ?? 0;
+    if (enCarrito >= stock) { setAvisoEscaneo({ tipo: 'error', texto: `"${p.nombre}": ya está todo el stock en el detalle (${stock}).` }); return; }
+    agregarAlCarrito(p);
+    setAvisoEscaneo({ tipo: 'ok', texto: `+1 ${p.nombre} (${enCarrito + 1})` });
   };
 
   const cambiarCantidad = (id: number, cant: number) => {
@@ -291,7 +329,7 @@ export function VenderPage() {
     productos.filter(p => {
       if (!p.activo) return false;
       if (categoriaActiva && p.categoria !== categoriaActiva) return false;
-      if (busqueda.trim() && !p.nombre.toLowerCase().includes(busqueda.toLowerCase())) return false;
+      if (busqueda.trim() && !p.nombre.toLowerCase().includes(busqueda.toLowerCase()) && !(p.codigo_barras ?? '').includes(busqueda.trim())) return false;
       return true;
     }).sort((a, b) => Number(a.stock_actual) > 0 ? -1 : Number(b.stock_actual) > 0 ? 1 : 0),
     [productos, categoriaActiva, busqueda]
@@ -375,7 +413,10 @@ export function VenderPage() {
   }
 
   return (
-    <div>
+    <div
+      // Después de cualquier clic el foco vuelve al lector, para que el Enter del lector nunca active un botón
+      onClick={e => { const t = e.target as HTMLElement; if (anularId === null && !t.closest('input, select, textarea')) setTimeout(enfocarEscaner, 0); }}
+    >
       {eventoNoIniciado && (
         <div role="alert" className="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-900">
           El evento empieza el {fmtDia(inicioEvento)}. Todavía no se pueden registrar ventas
@@ -386,6 +427,38 @@ export function VenderPage() {
 
         {/* ── Catálogo ── */}
         <div>
+          {/* Lector de código de barras */}
+          <div className="mb-3">
+            <input
+              ref={escanerRef}
+              data-testid="input-escaner"
+              type="text"
+              autoComplete="off"
+              className="w-full px-3 py-2 border-2 border-emerald-300 bg-emerald-50/40 rounded-lg text-sm font-mono focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              placeholder="Escaneá un código de barras (cada lectura suma 1)"
+              value={codigoEscaneo}
+              disabled={eventoNoIniciado}
+              onChange={e => setCodigoEscaneo(e.target.value)}
+              onBlur={() => setTimeout(() => { if (document.activeElement === document.body) enfocarEscaner(); }, 50)}
+              onKeyDown={e => {
+                if (e.key !== 'Enter') return;
+                e.preventDefault(); e.stopPropagation();   // el Enter del lector nunca confirma la venta
+                const c = codigoEscaneo;
+                setCodigoEscaneo('');
+                escanear(c);
+                enfocarEscaner();
+              }}
+            />
+            {avisoEscaneo && (
+              <p
+                role={avisoEscaneo.tipo === 'error' ? 'alert' : 'status'}
+                data-testid="aviso-escaneo"
+                className={`mt-1 text-sm rounded-lg px-3 py-2 border ${avisoEscaneo.tipo === 'error' ? 'text-red-700 bg-red-50 border-red-200 font-medium' : 'text-emerald-800 bg-emerald-50 border-emerald-200'}`}
+              >
+                {avisoEscaneo.texto}
+              </p>
+            )}
+          </div>
           {/* Búsqueda + categorías */}
           <div className="flex gap-2 mb-3 flex-wrap">
             <input
@@ -393,6 +466,12 @@ export function VenderPage() {
               placeholder="Buscar producto..."
               value={busqueda}
               onChange={e => setBusqueda(e.target.value)}
+              onKeyDown={e => {
+                if (e.key !== 'Enter') return;
+                e.preventDefault(); e.stopPropagation();
+                // Si lo escrito es exactamente un código, se toma como lectura
+                if (productos.some(x => x.codigo_barras === busqueda.trim())) { escanear(busqueda); setBusqueda(''); enfocarEscaner(); }
+              }}
             />
           </div>
           {categorias.length > 0 && (
@@ -589,7 +668,9 @@ export function VenderPage() {
 
             {/* Botón confirmar */}
             <button
-              onClick={confirmarVenta}
+              // detail === 0: activación por teclado (Enter/Espacio). La venta solo se confirma con clic o toque.
+              onClick={e => { if (e.detail === 0) { enfocarEscaner(); return; } confirmarVenta(); }}
+              data-testid="confirmar-venta"
               disabled={!carrito.length || guardando || eventoNoIniciado}
               className="w-full py-3 bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white font-semibold rounded-xl transition flex items-center justify-center gap-2"
             >

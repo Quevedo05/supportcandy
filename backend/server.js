@@ -166,9 +166,28 @@ async function runCarpaMigrations() {
       precio       DECIMAL(12,2) NOT NULL,
       stock_minimo INT          NOT NULL DEFAULT 0,
       activo       TINYINT(1)   NOT NULL DEFAULT 1,
-      creado_en    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP
+      creado_en    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      codigo_barras VARCHAR(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL,
+      UNIQUE KEY uq_carpa_productos_codigo_barras (codigo_barras)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
+
+  // La tabla ya existe en producción sin codigo_barras: se agrega consultando information_schema
+  // (MySQL 8 no tiene ADD COLUMN IF NOT EXISTS). Repetible; corre dentro del GET_LOCK de las migraciones.
+  const [[colCb]] = await pool.query(
+    `SELECT COUNT(*) AS n FROM information_schema.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'carpa_productos' AND COLUMN_NAME = 'codigo_barras'`);
+  if (Number(colCb.n) === 0) {
+    await pool.query(`ALTER TABLE carpa_productos ADD COLUMN codigo_barras VARCHAR(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL`);
+    console.log('✓ carpa_productos.codigo_barras agregada');
+  }
+  const [[idxCb]] = await pool.query(
+    `SELECT COUNT(*) AS n FROM information_schema.STATISTICS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'carpa_productos' AND INDEX_NAME = 'uq_carpa_productos_codigo_barras'`);
+  if (Number(idxCb.n) === 0) {
+    await pool.query(`ALTER TABLE carpa_productos ADD UNIQUE KEY uq_carpa_productos_codigo_barras (codigo_barras)`);
+    console.log('✓ índice único de codigo_barras agregado');
+  }
 
   await pool.query(`
     CREATE TABLE IF NOT EXISTS carpa_ventas (

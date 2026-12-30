@@ -136,6 +136,18 @@ Todas con el backend en **`TZ=UTC`** (como producción; la PC de desarrollo est�
 | S6 | CSV con el nombre del evento | ✅ PASA | Resumen: `Evento;"Feria Vieja ""A""";cerrado`, total 450 / 2 ventas, archivo `carpa_resumen_Feria_Vieja_A_<desde>_<hasta>.csv`; Historial: todas las filas del evento y ninguna de otro, `carpa_historial_Feria_Vieja_A.csv` |
 | S7 | Respuestas viejas en Resumen: se pide A (respuesta demorada 2,5 s) y enseguida B; se cambia el rango con un pedido lento en vuelo | ✅ PASA | se sigue viendo y exportando B / el último rango; quitando el descarte las pruebas fallan; mientras llega la respuesta no se ofrece "Exportar" |
 
+## Código de barras (2026-12-29)
+
+Sobre una base copiada de una "tipo producción" (30 productos, 30 ventas, 2 eventos, `carpa_productos` **sin** la columna), MySQL 8.0.46, `TZ=UTC`.
+
+| Prueba | Estado | Detalle |
+|---|---|---|
+| Migración sobre la tabla existente | ✅ PASA | `VARCHAR(50) NULL` + un solo índice `UNIQUE`; productos, ventas, movimientos y totales idénticos antes y después |
+| 3 instancias arrancando a la vez (como PM2) | ✅ PASA | solo una hace el `ALTER`; sin errores; el segundo arranque no altera nada |
+| API: alta/edición/quitar código, ceros a la izquierda, `NULL` repetido, duplicado con el nombre del otro producto, 7 formatos inválidos, dos altas simultáneas con el mismo código | ✅ PASA | 29 comprobaciones |
+| Pantalla (Chrome headless, teclado real: texto + Enter) | ✅ PASA | foco al abrir, Enter sin enviar, aviso de duplicado, edición, búsqueda por código, escaneo ×2 = 2, inexistente / sin stock / sin más stock, Enter nunca confirma, el foco vuelve solo, clic real sí confirma |
+| **No probado** | ⏳ | un lector USB real (se simuló con teclas) y su sufijo configurado (Enter); tablets con teclado en pantalla |
+
 ## `deploy.sh` (2026-12-29)
 
 Probado contra un repo origen y un "servidor" simulados (con `npm`, `curl` y `pm2` de mentira): camino feliz; confirmación negada; cambio de `package.json`; cambio de base (DDL y `.sql`) con y sin `--acepto-cambio-de-base`; `VITE_API_URL` a `localhost` o ausente; build con `localhost`; build que falla; `/api/health` caído u `"omitidas"`; instancia PM2 caída; Apache sirviendo el bundle viejo (vuelve solo a la web anterior); archivo inesperado en `git status`; nada nuevo para subir; y un `pull` que reemplaza `deploy.sh` a mitad de corrida. **No se probó contra el servidor real** (`sudo`, PM2 y Apache reales).  

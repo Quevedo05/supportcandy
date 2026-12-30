@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { Plus, Upload, Package, RotateCcw, AlertTriangle, Trash2, ChevronDown, X, Loader2, Search, Download } from 'lucide-react';
+import { Plus, Upload, Package, RotateCcw, AlertTriangle, Trash2, ChevronDown, X, Loader2, Search, Download, Pencil } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import type { CarpaEvento, CarpaProducto, CarpaMovimiento, TipoMovimiento } from './carpa.types';
 import { TIPO_LABEL } from './carpa.types';
@@ -7,6 +7,7 @@ import { fmtDia, fmtFechaHora } from './fechas';
 import { csvRow, descargarCSV, slugArchivo } from './csv';
 import { useEventos } from './useEventos';
 import { SelectorEvento, AvisoCerrado } from './SelectorEvento';
+import { CampoCodigoBarras, productoConCodigo } from './CampoCodigoBarras';
 
 const API = (import.meta.env as Record<string, string>).VITE_API_URL;
 
@@ -196,14 +197,17 @@ function ModalEditarEvento({ evento, onGuardado, onClose }: { evento: CarpaEvent
 }
 
 // ── Modal Nuevo Producto ──────────────────────────────────────────────────────
-function ModalNuevoProducto({ onGuardado, onClose }: { onGuardado: () => void; onClose: () => void }) {
-  const [form, setForm] = useState({ nombre: '', categoria: '', unidad: 'unidad', precio: '', stock_minimo: '0', cantidad_inicial: '' });
+function ModalNuevoProducto({ productos, onGuardado, onClose }: { productos: CarpaProducto[]; onGuardado: () => void; onClose: () => void }) {
+  const [form, setForm] = useState({ codigo_barras: '', nombre: '', categoria: '', unidad: 'unidad', precio: '', stock_minimo: '0', cantidad_inicial: '' });
   const [err, setErr] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
+  const nombreRef = useRef<HTMLInputElement>(null);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     const errs: Record<string, string> = {};
+    const dupCodigo = productoConCodigo(productos, form.codigo_barras);
+    if (dupCodigo) errs.codigo_barras = `Ese código ya es del producto "${dupCodigo.nombre}".`;
     if (!form.nombre.trim()) errs.nombre = 'Requerido';
     if (parsarPrecioFrontend(form.precio) === null) errs.precio = 'Precio inválido';
     if (form.cantidad_inicial.trim() !== '' && !/^\d+$/.test(form.cantidad_inicial.trim())) errs.cantidad_inicial = 'Debe ser un número entero de 0 o más';
@@ -213,19 +217,28 @@ function ModalNuevoProducto({ onGuardado, onClose }: { onGuardado: () => void; o
     try {
       const r = await fetch(`${API}/carpa/productos`, {
         method: 'POST', headers: authHeaders(),
-        body: JSON.stringify(form),
+        body: JSON.stringify({ ...form, codigo_barras: form.codigo_barras.trim() || null }),
       });
-      const d = await r.json();
-      if (!r.ok) { setErr(r.status === 409 ? { nombre: d.error } : { general: d.error }); return; }
+      const d = await r.json().catch(() => ({} as { error?: string; codigo?: string; campo?: string }));
+      if (!r.ok) {
+        if (d.codigo === 'CODIGO_DUPLICADO' || d.campo === 'codigo_barras') setErr({ codigo_barras: d.error ?? 'Código inválido.' });
+        else setErr(r.status === 409 ? { nombre: d.error ?? 'Ya existe.' } : { general: d.error ?? `Error ${r.status}` });
+        return;
+      }
       onGuardado();
-    } finally { setSaving(false); }
+    } catch { setErr({ general: 'Error de conexión. Intentá de nuevo.' }); }
+    finally { setSaving(false); }
   };
 
   return (
     <Modal title="Nuevo producto" onClose={onClose}>
       <form onSubmit={submit}>
+        <LabelInput label="Código de barras" error={undefined}>
+          <CampoCodigoBarras value={form.codigo_barras} onChange={v => setForm({ ...form, codigo_barras: v })} productos={productos}
+            siguienteRef={nombreRef} autoFocus error={err.codigo_barras} />
+        </LabelInput>
         <LabelInput label="Nombre *" error={err.nombre}>
-          <input className={inputCls(err.nombre)} value={form.nombre} onChange={e => setForm({ ...form, nombre: e.target.value })} autoFocus />
+          <input ref={nombreRef} className={inputCls(err.nombre)} value={form.nombre} onChange={e => setForm({ ...form, nombre: e.target.value })} />
         </LabelInput>
         <LabelInput label="Categoría">
           <input className={inputCls()} value={form.categoria} onChange={e => setForm({ ...form, categoria: e.target.value })} />
@@ -244,6 +257,77 @@ function ModalNuevoProducto({ onGuardado, onClose }: { onGuardado: () => void; o
         </LabelInput>
         <LabelInput label="Precio *" error={err.precio}>
           <input className={inputCls(err.precio)} value={form.precio} onChange={e => setForm({ ...form, precio: e.target.value })} placeholder="8500 / 8.500 / 8.500,50" />
+        </LabelInput>
+        {err.general && <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mb-3">{err.general}</p>}
+        <div className="flex gap-2 justify-end pt-2">
+          <button type="button" onClick={onClose} className="px-4 py-2 text-sm border border-gray-300 rounded-lg hover:bg-gray-50">Cancelar</button>
+          <BtnPrimary type="submit" loading={saving}>Guardar</BtnPrimary>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+// ── Modal Editar producto ─────────────────────────────────────────────────────
+function ModalEditarProducto({ producto, productos, onGuardado, onClose }: { producto: CarpaProducto; productos: CarpaProducto[]; onGuardado: () => void; onClose: () => void }) {
+  const [form, setForm] = useState({
+    codigo_barras: producto.codigo_barras ?? '', nombre: producto.nombre, categoria: producto.categoria ?? '',
+    unidad: producto.unidad, precio: Number(producto.precio).toFixed(2), stock_minimo: String(producto.stock_minimo),
+  });
+  const [err, setErr] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
+  const nombreRef = useRef<HTMLInputElement>(null);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const errs: Record<string, string> = {};
+    const dupCodigo = productoConCodigo(productos, form.codigo_barras, producto.id);
+    if (dupCodigo) errs.codigo_barras = `Ese código ya es del producto "${dupCodigo.nombre}".`;
+    if (!form.nombre.trim()) errs.nombre = 'Requerido';
+    if (parsarPrecioFrontend(form.precio) === null) errs.precio = 'Precio inválido';
+    if (!/^\d+$/.test(form.stock_minimo.trim())) errs.stock_minimo = 'Debe ser un número entero de 0 o más';
+    setErr(errs);
+    if (Object.keys(errs).length) return;
+    setSaving(true);
+    try {
+      const r = await fetch(`${API}/carpa/productos/${producto.id}`, {
+        method: 'PATCH', headers: authHeaders(),
+        body: JSON.stringify({ ...form, codigo_barras: form.codigo_barras.trim() || null }),
+      });
+      const d = await r.json().catch(() => ({} as { error?: string; codigo?: string; campo?: string }));
+      if (!r.ok) {
+        if (d.codigo === 'CODIGO_DUPLICADO' || d.campo === 'codigo_barras') setErr({ codigo_barras: d.error ?? 'Código inválido.' });
+        else setErr(r.status === 409 ? { nombre: d.error ?? 'Ya existe.' } : { general: d.error ?? `Error ${r.status}` });
+        return;
+      }
+      onGuardado();
+    } catch { setErr({ general: 'Error de conexión. Intentá de nuevo.' }); }
+    finally { setSaving(false); }
+  };
+
+  return (
+    <Modal title="Editar producto" onClose={onClose}>
+      <form onSubmit={submit}>
+        <LabelInput label="Código de barras">
+          <CampoCodigoBarras value={form.codigo_barras} onChange={v => setForm({ ...form, codigo_barras: v })} productos={productos}
+            exceptId={producto.id} siguienteRef={nombreRef} autoFocus error={err.codigo_barras} />
+        </LabelInput>
+        <LabelInput label="Nombre *" error={err.nombre}>
+          <input ref={nombreRef} className={inputCls(err.nombre)} value={form.nombre} onChange={e => setForm({ ...form, nombre: e.target.value })} />
+        </LabelInput>
+        <LabelInput label="Categoría">
+          <input className={inputCls()} value={form.categoria} onChange={e => setForm({ ...form, categoria: e.target.value })} />
+        </LabelInput>
+        <div className="grid grid-cols-2 gap-4">
+          <LabelInput label="Unidad">
+            <input className={inputCls()} value={form.unidad} onChange={e => setForm({ ...form, unidad: e.target.value })} />
+          </LabelInput>
+          <LabelInput label="Avisar cuando queden" error={err.stock_minimo}>
+            <input type="number" min="0" className={inputCls(err.stock_minimo)} value={form.stock_minimo} onChange={e => setForm({ ...form, stock_minimo: e.target.value })} />
+          </LabelInput>
+        </div>
+        <LabelInput label="Precio *" error={err.precio}>
+          <input className={inputCls(err.precio)} value={form.precio} onChange={e => setForm({ ...form, precio: e.target.value })} />
         </LabelInput>
         {err.general && <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mb-3">{err.general}</p>}
         <div className="flex gap-2 justify-end pt-2">
@@ -748,6 +832,7 @@ type Modal =
   | 'carga_inicial'
   | 'reposicion'
   | { tipo: 'merma_ajuste'; producto: CarpaProducto }
+  | { tipo: 'editar_producto'; producto: CarpaProducto }
   | 'cerrar_evento'
   | 'editar_evento';
 
@@ -810,7 +895,8 @@ export function InventarioPage() {
   }
 
   const productosFiltrados = productos.filter(p =>
-    busqueda.trim() === '' || p.nombre.toLowerCase().includes(busqueda.toLowerCase()) || (p.categoria ?? '').toLowerCase().includes(busqueda.toLowerCase())
+    busqueda.trim() === '' || p.nombre.toLowerCase().includes(busqueda.trim().toLowerCase()) || (p.categoria ?? '').toLowerCase().includes(busqueda.trim().toLowerCase())
+      || (p.codigo_barras ?? '').includes(busqueda.trim())
   );
 
   return (
@@ -854,7 +940,7 @@ export function InventarioPage() {
               <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
               <input
                 className="pl-9 pr-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 w-56"
-                placeholder="Buscar producto..."
+                placeholder="Buscar por nombre, categoría o código..."
                 value={busqueda}
                 onChange={e => setBusqueda(e.target.value)}
               />
@@ -897,6 +983,7 @@ export function InventarioPage() {
                       <td className="px-4 py-3">
                         <p className="font-medium text-gray-800">{p.nombre}</p>
                         {p.categoria && <p className="text-xs text-gray-400">{p.categoria}</p>}
+                        {p.codigo_barras && <p className="text-xs text-gray-400 font-mono" data-testid="codigo-fila">{p.codigo_barras}</p>}
                       </td>
                       <td className="px-4 py-3 text-right text-gray-500">{p.unidad}</td>
                       <td className="px-4 py-3 text-right text-gray-600">{p.llevado}</td>
@@ -915,6 +1002,13 @@ export function InventarioPage() {
                       <td className="px-4 py-3 text-right font-medium">${fmtPrecio(p.precio)}</td>
                       <td className="px-4 py-3 text-center">
                         <div className="flex gap-1 justify-center">
+                          <button
+                            onClick={() => setModal({ tipo: 'editar_producto', producto: p })}
+                            title="Editar producto"
+                            className="p-1.5 text-gray-400 hover:text-emerald-700 hover:bg-emerald-50 rounded"
+                          >
+                            <Pencil size={15} />
+                          </button>
                           <button
                             onClick={() => setModal({ tipo: 'merma_ajuste', producto: p })}
                             title="Merma / Ajuste"
@@ -965,7 +1059,10 @@ export function InventarioPage() {
       {tab === 'historial' && <Historial productos={productos} />}
 
       {/* Modales */}
-      {modal === 'nuevo_producto' && <ModalNuevoProducto onGuardado={afterModal} onClose={() => setModal(null)} />}
+      {modal === 'nuevo_producto' && <ModalNuevoProducto productos={productos} onGuardado={afterModal} onClose={() => setModal(null)} />}
+      {modal !== null && typeof modal === 'object' && modal.tipo === 'editar_producto' && (
+        <ModalEditarProducto producto={modal.producto} productos={productos} onGuardado={afterModal} onClose={() => setModal(null)} />
+      )}
       {modal === 'importar_excel' && <ModalImportarExcel onGuardado={afterModal} onClose={() => setModal(null)} />}
       {modal === 'carga_inicial' && <ModalLote tipo="carga_inicial" productos={productos} onGuardado={afterModal} onClose={() => setModal(null)} />}
       {modal === 'reposicion' && <ModalLote tipo="reposicion" productos={productos} onGuardado={afterModal} onClose={() => setModal(null)} />}

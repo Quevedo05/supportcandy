@@ -135,6 +135,31 @@ async function eventoCerradoDe(conn, eventoId) {
   return ev && !Number(ev.activo) ? ev : null;
 }
 
+// ── Código de barras (lector USB: funciona como teclado) ──────────────────────
+// Se guarda y se compara como TEXTO exacto (ceros a la izquierda incluidos). Opcional y único.
+const RE_CODIGO_BARRAS = /^[\x20-\x7E]{1,50}$/;
+const RE_NOTACION_CIENTIFICA = /^[+-]?\d+([.,]\d+)?[eE][+-]?\d+$/;
+// → { codigo: string|null } o { error: string }. undefined/null/'' = sin código.
+function normalizarCodigoBarras(raw) {
+  if (raw === undefined || raw === null) return { codigo: null };
+  if (typeof raw !== 'string') return { error: 'El código de barras tiene que enviarse como texto.' };
+  const s = raw.trim();
+  if (s === '') return { codigo: null };
+  if (RE_NOTACION_CIENTIFICA.test(s))
+    return { error: `El código "${s}" está en notación científica: Excel lo convirtió y perdió dígitos. Cargá la columna como texto.` };
+  if (s.length > 50) return { error: 'El código de barras no puede tener más de 50 caracteres.' };
+  if (!RE_CODIGO_BARRAS.test(s)) return { error: 'El código de barras tiene caracteres no válidos.' };
+  return { codigo: s };
+}
+// Producto que ya usa ese código (excepto exceptId), o null
+async function productoConCodigo(db, codigo, exceptId = 0) {
+  const [[p]] = await db.query('SELECT id, nombre FROM carpa_productos WHERE codigo_barras = ? AND id <> ? LIMIT 1', [codigo, exceptId]);
+  return p ?? null;
+}
+const resCodigoDuplicado = (res, codigo, p) =>
+  res.status(409).json({ error: `El código de barras "${codigo}" ya es del producto "${p.nombre}".`, codigo: 'CODIGO_DUPLICADO', producto: { id: p.id, nombre: p.nombre } });
+const esDupCodigo = (err) => err.code === 'ER_DUP_ENTRY' && /codigo_barras/.test(err.sqlMessage || '');
+
 // ── Fase 2 — health check ─────────────────────────────────────────────────────
 router.get('/ping', autenticar, soloCarpa, (_req, res) => {
   res.json({ ok: true, modulo: 'carpa' });
@@ -265,6 +290,12 @@ router.post('/productos', autenticar, soloCarpa, async (req, res) => {
   try {
     const { nombre, categoria, unidad, precio, stock_minimo, cantidad_inicial } = req.body;
     if (!nombre?.trim()) return res.status(400).json({ error: 'El nombre es requerido.' });
+    const cb = normalizarCodigoBarras(req.body.codigo_barras);
+    if (cb.error) return res.status(400).json({ error: cb.error, campo: 'codigo_barras' });
+    if (cb.codigo) {
+      const dup = await productoConCodigo(pool, cb.codigo);
+      if (dup) return resCodigoDuplicado(res, cb.codigo, dup);
+    }
     const precioNum = parsearPrecio(precio?.toString());
     if (precioNum === null) return res.status(400).json({ error: 'El precio debe ser un número positivo.' });
 
@@ -286,8 +317,8 @@ router.post('/productos', autenticar, soloCarpa, async (req, res) => {
     try {
       await conn.beginTransaction();
       const [result] = await conn.query(
-        'INSERT INTO carpa_productos (nombre, categoria, unidad, precio, stock_minimo) VALUES (?, ?, ?, ?, ?)',
-        [nombre.trim(), categoria?.trim() || null, unidad?.trim() || 'unidad', precioNum, parseInt(stock_minimo) || 0]
+        'INSERT INTO carpa_productos (nombre, categoria, unidad, precio, stock_minimo, codigo_barras) VALUES (?, ?, ?, ?, ?, ?)',
+        [nombre.trim(), categoria?.trim() || null, unidad?.trim() || 'unidad', precioNum, parseInt(stock_minimo) || 0, cb.codigo]
       );
       if (cant > 0) {
         await conn.query(
@@ -305,6 +336,7 @@ router.post('/productos', autenticar, soloCarpa, async (req, res) => {
       conn.release();
     }
   } catch (err) {
+    if (esDupCodigo(err)) return res.status(409).json({ error: 'Ese código de barras ya es de otro producto.', codigo: 'CODIGO_DUPLICADO' });
     if (err.code === 'ER_DUP_ENTRY') return res.status(409).json({ error: 'Ya existe un producto con ese nombre.' });
     console.error('[POST /carpa/productos]', err);
     res.status(500).json({ error: 'Error interno del servidor' });
@@ -318,6 +350,18 @@ router.patch('/productos/:id', autenticar, soloCarpa, async (req, res) => {
     if (!p) return res.status(404).json({ error: 'Producto no encontrado.' });
 
     const { nombre, categoria, unidad, precio, stock_minimo, activo } = req.body;
+
+    // codigo_barras: ausente = no se toca; null o '' = se quita
+    let codigoNuevo = p.codigo_barras;
+    if (req.body.codigo_barras !== undefined) {
+      const cb = normalizarCodigoBarras(req.body.codigo_barras);
+      if (cb.error) return res.status(400).json({ error: cb.error, campo: 'codigo_barras' });
+      codigoNuevo = cb.codigo;
+      if (codigoNuevo) {
+        const dup = await productoConCodigo(pool, codigoNuevo, p.id);
+        if (dup) return resCodigoDuplicado(res, codigoNuevo, dup);
+      }
+    }
 
     // Si se intenta borrar un producto con movimientos, rechazar y forzar desactivar
     if (activo === false || activo === 0) {
@@ -335,7 +379,7 @@ router.patch('/productos/:id', autenticar, soloCarpa, async (req, res) => {
       return res.status(400).json({ error: 'El precio debe ser un número positivo.' });
 
     await pool.query(
-      'UPDATE carpa_productos SET nombre=?, categoria=?, unidad=?, precio=?, stock_minimo=?, activo=? WHERE id=?',
+      'UPDATE carpa_productos SET nombre=?, categoria=?, unidad=?, precio=?, stock_minimo=?, activo=?, codigo_barras=? WHERE id=?',
       [
         nombre?.trim() ?? p.nombre,
         categoria !== undefined ? (categoria?.trim() || null) : p.categoria,
@@ -343,12 +387,14 @@ router.patch('/productos/:id', autenticar, soloCarpa, async (req, res) => {
         precioNum ?? p.precio,
         stock_minimo !== undefined ? parseInt(stock_minimo) : p.stock_minimo,
         activo !== undefined ? (activo ? 1 : 0) : p.activo,
+        codigoNuevo,
         id,
       ]
     );
     const [[updated]] = await pool.query('SELECT * FROM carpa_productos WHERE id = ?', [id]);
     res.json({ producto: updated });
   } catch (err) {
+    if (esDupCodigo(err)) return res.status(409).json({ error: 'Ese código de barras ya es de otro producto.', codigo: 'CODIGO_DUPLICADO' });
     if (err.code === 'ER_DUP_ENTRY') return res.status(409).json({ error: 'Ya existe un producto con ese nombre.' });
     console.error('[PATCH /carpa/productos/:id]', err);
     res.status(500).json({ error: 'Error interno del servidor' });

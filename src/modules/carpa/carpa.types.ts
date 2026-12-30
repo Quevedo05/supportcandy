@@ -16,6 +16,7 @@ export interface CarpaProducto {
   stock_minimo: number;
   activo: 0 | 1;
   creado_en: string;
+  codigo_barras: string | null;
   // agregados por GET /productos
   stock_actual: number;
   llevado: number;
