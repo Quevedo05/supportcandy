@@ -140,100 +140,6 @@ app.use((err, _req, res, _next) => {
   res.status(500).json({ error: 'Error interno del servidor' });
 });
 
-// ─── Módulo Carpa: tablas ────────────────────────────────────────────────────
-// Aislado de runMigrations(): si falla, se registra y el resto del sistema
-// (tickets, SAVEAN) arranca igual.
-async function runCarpaMigrations() {
-  const { pool } = require('./db/connection');
-
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS carpa_eventos (
-      id           INT AUTO_INCREMENT PRIMARY KEY,
-      nombre       VARCHAR(120) NOT NULL,
-      lugar        VARCHAR(120) NULL,
-      fecha_inicio DATE         NOT NULL,
-      fecha_fin    DATE         NULL,
-      activo       TINYINT(1)   NOT NULL DEFAULT 1
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-  `);
-
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS carpa_productos (
-      id           INT AUTO_INCREMENT PRIMARY KEY,
-      nombre       VARCHAR(150) NOT NULL UNIQUE,
-      categoria    VARCHAR(80)  NULL,
-      unidad       VARCHAR(30)  NOT NULL DEFAULT 'unidad',
-      precio       DECIMAL(12,2) NOT NULL,
-      stock_minimo INT          NOT NULL DEFAULT 0,
-      activo       TINYINT(1)   NOT NULL DEFAULT 1,
-      creado_en    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      codigo_barras VARCHAR(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL,
-      UNIQUE KEY uq_carpa_productos_codigo_barras (codigo_barras)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-  `);
-
-  // La tabla ya existe en producción sin codigo_barras: se agrega consultando information_schema
-  // (MySQL 8 no tiene ADD COLUMN IF NOT EXISTS). Repetible; corre dentro del GET_LOCK de las migraciones.
-  const [[colCb]] = await pool.query(
-    `SELECT COUNT(*) AS n FROM information_schema.COLUMNS
-      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'carpa_productos' AND COLUMN_NAME = 'codigo_barras'`);
-  if (Number(colCb.n) === 0) {
-    await pool.query(`ALTER TABLE carpa_productos ADD COLUMN codigo_barras VARCHAR(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL`);
-    console.log('✓ carpa_productos.codigo_barras agregada');
-  }
-  const [[idxCb]] = await pool.query(
-    `SELECT COUNT(*) AS n FROM information_schema.STATISTICS
-      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'carpa_productos' AND INDEX_NAME = 'uq_carpa_productos_codigo_barras'`);
-  if (Number(idxCb.n) === 0) {
-    await pool.query(`ALTER TABLE carpa_productos ADD UNIQUE KEY uq_carpa_productos_codigo_barras (codigo_barras)`);
-    console.log('✓ índice único de codigo_barras agregado');
-  }
-
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS carpa_ventas (
-      id               INT AUTO_INCREMENT PRIMARY KEY,
-      clave_cliente    CHAR(36)      NOT NULL UNIQUE,
-      evento_id        INT           NOT NULL,
-      total            DECIMAL(12,2) NOT NULL,
-      medio_pago       ENUM('efectivo','transferencia_qr','debito','credito') NOT NULL,
-      usuario_id       VARCHAR(36)   NOT NULL,
-      fecha            DATETIME      NOT NULL,
-      creado_en        DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      anulada          TINYINT(1)    NOT NULL DEFAULT 0,
-      anulada_por      VARCHAR(36)   NULL,
-      anulada_en       DATETIME      NULL,
-      motivo_anulacion VARCHAR(255)  NULL,
-      FOREIGN KEY (evento_id) REFERENCES carpa_eventos(id),
-      INDEX idx_cv_evento_fecha (evento_id, fecha)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-  `);
-
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS carpa_movimientos (
-      id              INT AUTO_INCREMENT PRIMARY KEY,
-      evento_id       INT           NOT NULL,
-      producto_id     INT           NOT NULL,
-      venta_id        INT           NULL,
-      tipo            ENUM('carga_inicial','reposicion','venta','merma','ajuste') NOT NULL,
-      cantidad        INT           NOT NULL,
-      precio_unitario DECIMAL(12,2) NULL,
-      observacion     VARCHAR(255)  NULL,
-      usuario_id      VARCHAR(36)   NOT NULL,
-      fecha           DATETIME      NOT NULL,
-      creado_en       DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      anulado         TINYINT(1)    NOT NULL DEFAULT 0,
-      anulado_por     VARCHAR(36)   NULL,
-      anulado_en      DATETIME      NULL,
-      FOREIGN KEY (evento_id)   REFERENCES carpa_eventos(id),
-      FOREIGN KEY (producto_id) REFERENCES carpa_productos(id),
-      FOREIGN KEY (venta_id)    REFERENCES carpa_ventas(id),
-      INDEX idx_cm_evento_prod (evento_id, producto_id, anulado)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-  `);
-
-  console.log('✓ Tablas carpa listas');
-}
-
 // ─── Auto-migration: etapas_ticket + config_sistema ──────────────────────────
 async function runMigrations() {
   const { pool } = require('./db/connection');
@@ -427,7 +333,7 @@ async function runMigrations() {
   console.log('✓ Tabla ticket_revisiones lista');
 
   try {
-    await runCarpaMigrations();
+    await require('./db/migrarCarpa').migrarCarpa(require('./db/connection').pool);
   } catch (err) {
     console.error('⚠ Falló la creación de tablas de carpa (el resto del sistema sigue):', err.message);
   }
@@ -498,8 +404,8 @@ async function carpaTablasListas() {
   const [[{ n }]] = await pool.query(
     `SELECT COUNT(*) AS n FROM information_schema.TABLES
       WHERE TABLE_SCHEMA = DATABASE()
-        AND TABLE_NAME IN ('carpa_eventos','carpa_productos','carpa_ventas','carpa_movimientos')`);
-  return Number(n) === 4;
+        AND TABLE_NAME IN ('carpa_eventos','carpa_productos','carpa_ventas','carpa_movimientos','carpa_cajas','carpa_retiros','carpa_cajas_log')`);
+  return Number(n) === 7;
 }
 
 async function start() {

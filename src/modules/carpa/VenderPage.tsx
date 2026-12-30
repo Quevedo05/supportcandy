@@ -2,6 +2,8 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { ShoppingCart, Trash2, Plus, Minus, Printer, X, Loader2, Ban } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { usePermisosCarpa } from './permisosCarpa';
+import { useCaja } from './cajaContext';
+import { AbrirCajaForm } from './CajaPage';
 import type { CarpaProducto, CarpaEvento, CarpaVenta, VentaCompleta, MedioPago } from './carpa.types';
 import { MEDIO_PAGO_LABEL } from './carpa.types';
 import { ahoraAR, fmtDia, fmtFechaHora } from './fechas';
@@ -204,10 +206,11 @@ interface CartItem {
 export function VenderPage() {
   const { usuario } = useAuth();
   const { puede } = usePermisosCarpa();
-  // Anular: cualquier venta, o solo las propias del día de hoy (el backend vuelve a controlarlo)
+  const { caja, cargando: cargandoCaja, recargar: recargarCaja } = useCaja();
+  // Anular: cualquier venta, o solo las propias de la caja abierta (el backend vuelve a controlarlo). La lista del operativo ya trae solo su caja.
   const puedeAnular = (v: CarpaVenta) =>
     puede('ventas_anular_cualquiera')
-    || (puede('ventas_anular_propias_hoy') && Number(v.usuario_id) === Number(usuario?.usuarioId) && String(v.fecha).slice(0, 10) === ahoraAR().dia);
+    || (puede('ventas_anular_propias_caja') && Number(v.usuario_id) === Number(usuario?.usuarioId) && caja !== null && Number((v as CarpaVenta & { caja_id?: number }).caja_id) === caja.id);
 
   // Datos
   const [productos, setProductos] = useState<CarpaProducto[]>([]);
@@ -348,9 +351,9 @@ export function VenderPage() {
     const a = ahoraAR();
     const ahoraLocal = `${a.dia}T${a.hora}`;
     const finLocal = finEvento ? `${finEvento}T23:59` : '';
-    // Sin permiso para otras fechas (operativo) solo se puede elegir una hora de HOY
-    const desdeDia = !puede('ventas_fecha_anterior') && a.dia > inicioEvento ? a.dia : inicioEvento;
-    return { min: `${desdeDia}T00:00`, max: finLocal && finLocal < ahoraLocal ? finLocal : ahoraLocal };
+    // Sin permiso para otras fechas (operativo) la hora más temprana es la APERTURA de la caja abierta
+    const desdeCaja = !puede('ventas_fecha_anterior') && caja ? caja.abierta_en.slice(0, 16).replace(' ', 'T') : '';
+    return { min: desdeCaja && desdeCaja > `${inicioEvento}T00:00` ? desdeCaja : `${inicioEvento}T00:00`, max: finLocal && finLocal < ahoraLocal ? finLocal : ahoraLocal };
   })();
 
   // Confirmar venta
@@ -359,7 +362,7 @@ export function VenderPage() {
     setErrVenta('');
     if (ventaAnterior && fechaPersonalizada) {
       if (fechaPersonalizada > limitesFecha.max) { setErrVenta(`La fecha de la venta no puede ser futura ni posterior al fin del evento (máximo ${fmtFechaHora(limitesFecha.max)}).`); return; }
-      if (fechaPersonalizada < limitesFecha.min) { setErrVenta(`La fecha de la venta no puede ser anterior a ${fmtFechaHora(limitesFecha.min)}${puede('ventas_fecha_anterior') ? ' (inicio del evento)' : ' (solo se puede cargar una hora de hoy)'}.`); return; }
+      if (fechaPersonalizada < limitesFecha.min) { setErrVenta(`La fecha de la venta no puede ser anterior a ${fmtFechaHora(limitesFecha.min)}${puede('ventas_fecha_anterior') ? ' (inicio del evento)' : ' (apertura de la caja)'}.`); return; }
     }
     setGuardando(true);
     try {
@@ -375,6 +378,7 @@ export function VenderPage() {
       const d = await r.json();
       if (!r.ok) {
         setErrVenta(d.error);
+        if (d.codigo === 'CAJA_CERRADA' || d.codigo === 'CAJA_CAMBIO') await recargarCaja();
         return; // carrito intacto
       }
       if (imprimirAlConfirmar) {
@@ -405,6 +409,10 @@ export function VenderPage() {
 
   if (loading) {
     return <div className="flex justify-center py-24"><Loader2 className="animate-spin text-emerald-600" size={32} /></div>;
+  }
+
+  if (eventoActivo && !cargandoCaja && !caja && puede('cajas_operar')) {
+    return <div className="py-10"><AbrirCajaForm /></div>;
   }
 
   if (!eventoActivo) {
@@ -617,7 +625,7 @@ export function VenderPage() {
             </div>
 
             {/* Venta anterior (opcional): la fecha queda oculta salvo que se pida */}
-            {(puede('ventas_fecha_anterior') || puede('ventas_hora_anterior_hoy')) && <div>
+            {(puede('ventas_fecha_anterior') || puede('ventas_hora_anterior_caja')) && <div>
               {!ventaAnterior ? (
                 <button
                   type="button"

@@ -299,3 +299,18 @@ Los permisos se definen en **un solo archivo**: `backend/middleware/permisosCarp
 | Otros eventos o fechas, crear/editar/cerrar eventos | sí | no |
 
 Cualquier otro rol que entre al módulo recibe los permisos del operativo. Prueba (necesita MySQL, por defecto 127.0.0.1:3380): `TZ=UTC node --test backend/tests/carpa_permisos.test.js`. Simula las 00:30, 21:30 y 23:30 de Argentina con el servidor en UTC.
+
+## Caja diaria
+
+Una caja por día y por evento, que se abre y se cierra a mano. **Sin caja abierta no se vende.** Una sola abierta a la vez (lo garantiza un índice UNIQUE en la base, no el código).
+
+- **Abrir**: nombre de quien abre (obligatorio) y efectivo base (puede ser 0). Se guardan usuario y hora.
+- **Ventas**: cada venta queda en la caja abierta. Si pasa la medianoche la caja sigue; el operativo ve y anula lo de su caja abierta (no solo lo de hoy). Las ventas anteriores a esta función quedan sin caja (`caja_id` NULL).
+- **Hora anterior** (si se cortó internet): el operativo puede cargar una venta desde la apertura de la caja abierta; antes de la apertura, 403.
+- **Retiro** (opcional): monto y motivo obligatorios; no puede superar el efectivo que hay en la caja.
+- **Cerrar**: se cuenta primero, sin ver el esperado. Esperado = base + ventas en efectivo no anuladas − retiros. Si hay diferencia se pide observación (el cierre se confirma con el esperado que se mostró; si cambió, vuelve a mostrar). Se guardan los totales por medio de pago. Una caja cerrada no se modifica: no se vende, no se retira y sus ventas no se anulan.
+- **Aviso**: si quedó abierta una caja de un día anterior se avisa y se pide cerrarla.
+- **Admin, pantalla Cajas**: historial con filtros por evento y fecha, detalle de ventas y retiros, CSV. Solo el admin **reabre** (con motivo; queda en `carpa_cajas_log` con el cierre que se deshizo).
+- El operativo solo ve la caja actual y nunca el esperado antes de cerrar.
+
+Concurrencia (4 instancias de PM2): vender y anular toman la fila de la caja con `FOR SHARE`; retirar, cerrar y reabrir con `FOR UPDATE`. Un cierre espera a las ventas en curso y una venta que llega durante el cierre se rechaza (409), así ninguna venta confirmada queda fuera del arqueo. Migración: `backend/db/migrarCarpa.js` (repetible, corre dentro del GET_LOCK de las migraciones).

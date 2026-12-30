@@ -10,10 +10,14 @@ const TODOS = [
   // Ventas
   'ventas_crear',            // registrar una venta
   'ventas_reimprimir',       // ver el detalle de una venta para reimprimir el comprobante
-  'ventas_anular_propias_hoy', // anular SUS ventas del día de hoy (hora Argentina), con motivo
+  'ventas_anular_propias_caja', // anular SUS ventas de la caja abierta (aunque haya pasado la medianoche), con motivo
   'ventas_anular_cualquiera',  // anular cualquier venta de cualquier fecha
-  'ventas_hora_anterior_hoy', // cargar una venta con hora anterior, SOLO de hoy (p. ej. si se cortó internet)
-  'ventas_fecha_anterior',   // cargar una venta con fecha de otro día
+  'ventas_hora_anterior_caja', // cargar una venta con hora anterior, desde la apertura de la caja abierta (p. ej. si se cortó internet)
+  'ventas_fecha_anterior',   // cargar una venta con cualquier fecha del evento (aunque sea anterior a la caja)
+  // Caja diaria
+  'cajas_operar',            // abrir, retirar efectivo, cerrar y ver la caja ACTUAL
+  'cajas_ver_todas',         // pantalla Cajas: historial, detalle, totales esperados y CSV
+  'cajas_reabrir',           // reabrir una caja cerrada (con motivo; queda registrado)
   // Productos
   'productos_ver',           // ver productos, precios y stock
   'productos_crear',
@@ -36,7 +40,7 @@ const TODOS = [
 ];
 
 const SOLO_HOY = new Set([
-  'ventas_crear', 'ventas_hora_anterior_hoy', 'ventas_reimprimir', 'ventas_anular_propias_hoy',
+  'ventas_crear', 'ventas_hora_anterior_caja', 'ventas_reimprimir', 'ventas_anular_propias_caja', 'cajas_operar',
   'productos_ver', 'mov_reposicion', 'mov_merma', 'resumen_hoy',
 ]);
 
@@ -54,6 +58,14 @@ function permisosDe(rol) {
 function tiene(req, permiso) {
   if (!TODOS.includes(permiso)) throw new Error(`Permiso de Carpa desconocido: ${permiso}`);
   return permisosDe(req.usuario?.rol).has(permiso);
+}
+
+// Módulo del usuario: admin, dev o usuarios del módulo 'carpa'
+function soloCarpa(req, res, next) {
+  if (!req.usuario) return res.status(401).json({ error: 'No autenticado', codigo: 'NO_AUTENTICADO' });
+  const { rol, modulo } = req.usuario;
+  if (rol === 'admin' || rol === 'dev' || modulo === 'carpa') return next();
+  return res.status(403).json({ error: 'Acceso denegado. Módulo incorrecto.', codigo: 'MODULO_INCORRECTO' });
 }
 
 function respuestaDenegada(res, permiso) {
@@ -76,4 +88,4 @@ function mapaDePermisos(rol) {
   return Object.fromEntries(TODOS.map(p => [p, set.has(p)]));
 }
 
-module.exports = { requierePermiso, tiene, respuestaDenegada, mapaDePermisos, PERMISOS: TODOS };
+module.exports = { soloCarpa, requierePermiso, tiene, respuestaDenegada, mapaDePermisos, PERMISOS: TODOS };

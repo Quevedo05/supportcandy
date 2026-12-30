@@ -1,12 +1,16 @@
 import { useState } from 'react';
-import { Tent, ArrowLeft, ShoppingCart, Package, BarChart2, Loader2 } from 'lucide-react';
+import { Tent, ArrowLeft, ShoppingCart, Package, BarChart2, Loader2, Wallet, Landmark, AlertTriangle } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { InventarioPage } from './InventarioPage';
 import { VenderPage } from './VenderPage';
 import { ResumenPage } from './ResumenPage';
 import { PermisosCarpaProvider, usePermisosCarpa } from './permisosCarpa';
+import { CajaProvider, useCaja } from './cajaContext';
+import { CajaPage } from './CajaPage';
+import { CajasAdminPage } from './CajasAdminPage';
+import { fmtDia } from './fechas';
 
-type Seccion = 'vender' | 'inventario' | 'resumen';
+type Seccion = 'vender' | 'inventario' | 'resumen' | 'caja' | 'cajas';
 
 interface CarpaAppProps {
   // Cuando el admin llega desde TicketsApp, recibe este callback para volver
@@ -16,13 +20,21 @@ interface CarpaAppProps {
 export function CarpaApp(props: CarpaAppProps) {
   return (
     <PermisosCarpaProvider>
-      <CarpaShell {...props} />
+      <PermisosListos><CajaProvider><CarpaShell {...props} /></CajaProvider></PermisosListos>
     </PermisosCarpaProvider>
   );
 }
 
-function CarpaShell({ onVolver }: CarpaAppProps) {
+// Nada se muestra hasta conocer los permisos
+function PermisosListos({ children }: { children: React.ReactNode }) {
   const { cargado } = usePermisosCarpa();
+  if (!cargado) return <div className="flex justify-center py-24"><Loader2 className="animate-spin text-emerald-600" size={32} /></div>;
+  return <>{children}</>;
+}
+
+function CarpaShell({ onVolver }: CarpaAppProps) {
+  const { puede } = usePermisosCarpa();
+  const { caja } = useCaja();
   const { usuario } = useAuth();
   const [seccion, setSeccion] = useState<Seccion>('vender');
 
@@ -64,6 +76,8 @@ function CarpaShell({ onVolver }: CarpaAppProps) {
             {navBtn('vender', 'Vender', ShoppingCart)}
             {navBtn('inventario', 'Inventario', Package)}
             {navBtn('resumen', 'Resumen', BarChart2)}
+            {puede('cajas_operar') && navBtn('caja', 'Caja', Wallet)}
+            {puede('cajas_ver_todas') && navBtn('cajas', 'Cajas', Landmark)}
           </div>
 
           {/* Usuario + Volver (solo admin) */}
@@ -84,10 +98,18 @@ function CarpaShell({ onVolver }: CarpaAppProps) {
 
       {/* Contenido */}
       <main className="flex-1 p-6 overflow-auto">
-        {!cargado && <div className="flex justify-center py-24"><Loader2 className="animate-spin text-emerald-600" size={32} /></div>}
-        {cargado && seccion === 'inventario' && <InventarioPage />}
-        {cargado && seccion === 'vender' && <VenderPage />}
-        {cargado && seccion === 'resumen' && <ResumenPage />}
+        {caja?.de_dia_anterior && seccion !== 'caja' && (
+          <div role="alert" className="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 flex items-center gap-2" data-testid="aviso-caja-vieja">
+            <AlertTriangle size={18} className="shrink-0" />
+            <span>La caja del {fmtDia(caja.dia)} sigue abierta. Cerrala para empezar una nueva.</span>
+            <button onClick={() => setSeccion('caja')} className="ml-auto font-medium underline">Ir a Caja</button>
+          </div>
+        )}
+        {seccion === 'inventario' && <InventarioPage />}
+        {seccion === 'vender' && <VenderPage />}
+        {seccion === 'resumen' && <ResumenPage />}
+        {seccion === 'caja' && <CajaPage />}
+        {seccion === 'cajas' && <CajasAdminPage />}
       </main>
     </div>
   );

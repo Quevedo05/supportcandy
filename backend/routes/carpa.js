@@ -2,17 +2,10 @@
 const express = require('express');
 const { autenticar } = require('../middleware/auth');
 const { pool } = require('../db/connection');
-const { requierePermiso, tiene, respuestaDenegada, mapaDePermisos } = require('../middleware/permisosCarpa');
+const { parsearPrecio, paredAR, ahoraAR } = require('../services/utilCarpa');
+const { soloCarpa, requierePermiso, tiene, respuestaDenegada, mapaDePermisos } = require('../middleware/permisosCarpa');
 
 const router = express.Router();
-
-// ── Middlewares ───────────────────────────────────────────────────────────────
-function soloCarpa(req, res, next) {
-  if (!req.usuario) return res.status(401).json({ error: 'No autenticado', codigo: 'NO_AUTENTICADO' });
-  const { rol, modulo } = req.usuario;
-  if (rol === 'admin' || rol === 'dev' || modulo === 'carpa') return next();
-  return res.status(403).json({ error: 'Acceso denegado. Módulo incorrecto.', codigo: 'MODULO_INCORRECTO' });
-}
 
 // Lecturas con alcance limitado: sin permiso 'ver_otros_eventos' solo se ve el evento activo y sin
 // 'ver_otras_fechas' solo el día de hoy. Responde 403 y devuelve true si el pedido sale de ese alcance.
@@ -32,43 +25,11 @@ async function fueraDeAlcance(req, res, { fechas = [] } = {}) {
 }
 const soloHoy = (req) => !tiene(req, 'ver_otras_fechas');
 
-// ── Helper: parsear precio argentino ─────────────────────────────────────────
-// Acepta: "8500", "8.500" (miles con punto), "8.500,50" (europeo), "8500.50" (anglosajón)
-function parsearPrecio(raw) {
-  if (raw === null || raw === undefined || raw === '') return null;
-  const str = raw.toString().trim();
-  let normalizado;
-  if (/,\d{1,2}$/.test(str)) {
-    // Formato europeo con coma decimal: 8.500,50 → 8500.50
-    normalizado = str.replace(/\./g, '').replace(',', '.');
-  } else {
-    const partes = str.split('.');
-    if (partes.length === 2 && partes[1].length === 3) {
-      // Punto como separador de miles: 8.500 → 8500
-      normalizado = str.replace(/\./g, '');
-    } else {
-      normalizado = str.replace(/,/g, '');
-    }
-  }
-  const num = parseFloat(normalizado);
-  return isNaN(num) || num < 0 ? null : Math.round(num * 100) / 100;
-}
-
 // ── Fechas (hora de Argentina) ───────────────────────────────────────────────
 // Convención: carpa_ventas.fecha y carpa_movimientos.fecha guardan la HORA DE PARED de
 // Argentina ('YYYY-MM-DD HH:MM:SS'), sin conversión de zona. Así, comparar dos de esas
 // cadenas con < y > es comparar fechas, y DATE(fecha) es el día argentino. El servidor
 // corre en UTC: nunca usar new Date(...) con fechas de evento ni imprimir un Date en un mensaje.
-const fmtParedAR = new Intl.DateTimeFormat('en-CA', {
-  timeZone: 'America/Argentina/Buenos_Aires', hourCycle: 'h23',
-  year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
-});
-function paredAR(date) {
-  const p = Object.fromEntries(fmtParedAR.formatToParts(date).map(x => [x.type, x.value]));
-  return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}:${p.second}`;
-}
-const ahoraAR = () => paredAR(new Date());
-
 // 'YYYY-MM-DD' real (rechaza 2027-02-30) → la misma cadena; si no, null
 function ymdValida(v) {
   if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
@@ -179,6 +140,9 @@ const esDupCodigo = (err) => err.code === 'ER_DUP_ENTRY' && /codigo_barras/.test
 router.get('/ping', autenticar, soloCarpa, (_req, res) => {
   res.json({ ok: true, modulo: 'carpa' });
 });
+
+// Caja diaria (abrir, retirar, cerrar, reabrir, historial): ver routes/carpaCajas.js
+router.use('/cajas', require('./carpaCajas'));
 
 // Permisos del usuario actual (los define middleware/permisosCarpa.js; el frontend solo los refleja)
 router.get('/permisos', autenticar, soloCarpa, (req, res) => {
@@ -842,10 +806,13 @@ router.get('/ventas', autenticar, soloCarpa, requierePermiso('ventas_reimprimir'
     const { page = 1, limit = 20 } = req.query;
     const offset = (parseInt(page) - 1) * parseInt(limit);
 
-    // sin 'ver_otras_fechas': solo las ventas de hoy
-    const hoy = ahoraAR().slice(0, 10);
-    const filtroHoy = soloHoy(req) ? ' AND fecha >= ? AND fecha <= ?' : '';
-    const pHoy = soloHoy(req) ? [`${hoy} 00:00:00`, `${hoy} 23:59:59`] : [];
+    // sin 'cajas_ver_todas' (operativo): solo las ventas de su CAJA ABIERTA, aunque haya pasado la medianoche
+    let filtroHoy = '', pHoy = [];
+    if (!tiene(req, 'cajas_ver_todas')) {
+      const [[caja]] = await pool.query("SELECT id FROM carpa_cajas WHERE estado = 'abierta' LIMIT 1");
+      if (!caja) return res.json({ ventas: [], total: 0, evento: ev });
+      filtroHoy = ' AND caja_id = ?'; pHoy = [caja.id];
+    }
     const [[{ total }]] = await pool.query(
       `SELECT COUNT(*) AS total FROM carpa_ventas WHERE evento_id = ?${filtroHoy}`, [ev.id, ...pHoy]
     );
@@ -868,10 +835,13 @@ router.get('/ventas', autenticar, soloCarpa, requierePermiso('ventas_reimprimir'
 router.get('/ventas/:id', autenticar, soloCarpa, requierePermiso('ventas_reimprimir'), async (req, res) => {
   try {
     const { id } = req.params;
-    const [[v]] = await pool.query("SELECT v.id, v.evento_id, DATE_FORMAT(v.fecha, '%Y-%m-%d') AS dia, e.activo FROM carpa_ventas v JOIN carpa_eventos e ON e.id = v.evento_id WHERE v.id = ?", [id]);
+    const [[v]] = await pool.query("SELECT v.id, v.evento_id, v.caja_id, DATE_FORMAT(v.fecha, '%Y-%m-%d') AS dia, e.activo FROM carpa_ventas v JOIN carpa_eventos e ON e.id = v.evento_id WHERE v.id = ?", [id]);
     if (!v) return res.status(404).json({ error: 'Venta no encontrada.' });
     if (!tiene(req, 'ver_otros_eventos') && !Number(v.activo)) return respuestaDenegada(res, 'ver_otros_eventos');
-    if (soloHoy(req) && v.dia !== ahoraAR().slice(0, 10)) return respuestaDenegada(res, 'ver_otras_fechas');
+    if (!tiene(req, 'cajas_ver_todas')) {   // el operativo solo ve (y reimprime) lo de su caja abierta
+      const [[caja]] = await pool.query("SELECT id FROM carpa_cajas WHERE estado = 'abierta' LIMIT 1");
+      if (!caja || Number(v.caja_id) !== Number(caja.id)) return respuestaDenegada(res, 'cajas_ver_todas');
+    }
     res.json(await buildVentaResponse(Number(id)));
   } catch (err) {
     console.error('[GET /carpa/ventas/:id]', err);
@@ -882,15 +852,16 @@ router.get('/ventas/:id', autenticar, soloCarpa, requierePermiso('ventas_reimpri
 // POST /ventas — registrar venta
 router.post('/ventas', autenticar, soloCarpa, requierePermiso('ventas_crear'), async (req, res) => {
   try {
-    // cargar una venta con fecha distinta de hoy ("venta anterior") requiere permiso propio
-    // Con permiso 'ventas_hora_anterior_hoy' solo se acepta una hora de HOY (día de Argentina); otro día exige
-    // 'ventas_fecha_anterior'. Una fecha inválida no es tema de permisos: sigue de largo y da 400 más abajo.
+    // Sin caja abierta no se vende. Una hora anterior solo se acepta desde la APERTURA de la caja abierta
+    // (permiso 'ventas_hora_anterior_caja'); antes de la apertura exige 'ventas_fecha_anterior'.
+    // Una fecha inválida no es tema de permisos: sigue de largo y da 400 más abajo.
+    const [[cajaPrevia]] = await pool.query("SELECT id, DATE_FORMAT(abierta_en, '%Y-%m-%d %H:%i:%s') AS abierta_en FROM carpa_cajas WHERE estado = 'abierta' LIMIT 1");
+    if (!cajaPrevia) return res.status(409).json({ error: 'No hay una caja abierta. Abrí la caja para vender.', codigo: 'CAJA_CERRADA' });
     if (req.body?.fecha) {
       const w = paredDeEntrada(req.body.fecha);
       if (w && !tiene(req, 'ventas_fecha_anterior')) {
-        const esHoy = w.slice(0, 10) === ahoraAR().slice(0, 10);
-        if (!esHoy) return respuestaDenegada(res, 'ventas_fecha_anterior');
-        if (!tiene(req, 'ventas_hora_anterior_hoy')) return respuestaDenegada(res, 'ventas_hora_anterior_hoy');
+        if (!tiene(req, 'ventas_hora_anterior_caja')) return respuestaDenegada(res, 'ventas_hora_anterior_caja');
+        if (w < cajaPrevia.abierta_en) return respuestaDenegada(res, 'ventas_fecha_anterior');
       }
     }
     const evRaw = await eventoActivoParaEscribir(req, res);
@@ -982,6 +953,12 @@ router.post('/ventas', autenticar, soloCarpa, requierePermiso('ventas_crear'), a
         return res.json(await buildVentaResponse(yaExiste.id));
       }
 
+      // Caja: candado compartido. Si un cierre está en curso espera; si ya cerró, la venta se rechaza (nunca queda fuera del arqueo)
+      const [[cajaTx]] = await conn.query("SELECT id, evento_id FROM carpa_cajas WHERE estado = 'abierta' LIMIT 1 FOR SHARE");
+      if (!cajaTx) { await conn.rollback(); return res.status(409).json({ error: 'La caja se cerró. Abrí una caja para vender.', codigo: 'CAJA_CERRADA' }); }
+      if (cajaTx.id !== cajaPrevia.id) { await conn.rollback(); return res.status(409).json({ error: 'La caja cambió mientras se cargaba la venta. Reintentá.', codigo: 'CAJA_CAMBIO' }); }
+      if (Number(cajaTx.evento_id) !== Number(ev.id)) { await conn.rollback(); return res.status(409).json({ error: 'La caja abierta es de otro evento. Cerrala y abrí una nueva.', codigo: 'CAJA_OTRO_EVENTO' }); }
+
       // Verificar stock (READ COMMITTED garantiza que vemos lo que T1 ya confirmó)
       for (const it of sortedItems) {
         const [[{ stock }]] = await conn.query(
@@ -1010,8 +987,8 @@ router.post('/ventas', autenticar, soloCarpa, requierePermiso('ventas_crear'), a
       const total = totalCentavos / 100;
 
       const [result] = await conn.query(
-        'INSERT INTO carpa_ventas (clave_cliente, evento_id, total, medio_pago, usuario_id, fecha) VALUES (?,?,?,?,?,?)',
-        [clave_cliente, ev.id, total, medio_pago, req.usuario.usuarioId, fechaVenta]
+        'INSERT INTO carpa_ventas (clave_cliente, evento_id, caja_id, total, medio_pago, usuario_id, fecha) VALUES (?,?,?,?,?,?,?)',
+        [clave_cliente, ev.id, cajaTx.id, total, medio_pago, req.usuario.usuarioId, fechaVenta]
       );
       const ventaId = result.insertId;
 
@@ -1058,18 +1035,26 @@ router.post('/ventas/:id/anular', autenticar, soloCarpa, async (req, res) => {
 
       const [[venta]] = await conn.query("SELECT *, DATE_FORMAT(fecha, '%Y-%m-%d') AS dia FROM carpa_ventas WHERE id = ? FOR UPDATE", [id]);
       if (!venta) { await conn.rollback(); return res.status(404).json({ error: 'Venta no encontrada.' }); }
+      // Caja de la venta: candado compartido (un cierre en curso espera; si ya cerró, no se anula)
+      const [[cajaVenta]] = venta.caja_id
+        ? await conn.query('SELECT id, estado FROM carpa_cajas WHERE id = ? FOR SHARE', [venta.caja_id])
+        : [[null]];
       if (!tiene(req, 'ventas_anular_cualquiera')) {
-        // solo SUS ventas y solo del día de hoy (hora Argentina)
-        const propiaHoy = tiene(req, 'ventas_anular_propias_hoy')
+        // solo SUS ventas y solo de la caja que está abierta (aunque haya pasado la medianoche)
+        const propiaEnCajaAbierta = tiene(req, 'ventas_anular_propias_caja')
           && Number(venta.usuario_id) === Number(req.usuario.usuarioId)
-          && venta.dia === ahoraAR().slice(0, 10);
-        if (!propiaHoy) {
+          && cajaVenta && cajaVenta.estado === 'abierta';
+        if (!propiaEnCajaAbierta) {
           await conn.rollback();
           return res.status(403).json({
-            error: 'Solo podés anular tus propias ventas del día de hoy.',
-            codigo: 'PERMISO_INSUFICIENTE', permiso: 'ventas_anular_propias_hoy',
+            error: 'Solo podés anular tus propias ventas de la caja abierta.',
+            codigo: 'PERMISO_INSUFICIENTE', permiso: 'ventas_anular_propias_caja',
           });
         }
+      }
+      if (cajaVenta && cajaVenta.estado === 'cerrada') {
+        await conn.rollback();
+        return res.status(409).json({ error: 'La venta es de una caja cerrada. Un administrador tiene que reabrir la caja para anularla.', codigo: 'CAJA_CERRADA' });
       }
       const cerrado = await eventoCerradoDe(conn, venta.evento_id);
       if (cerrado) { await conn.rollback(); return resCerrado(res, cerrado); }

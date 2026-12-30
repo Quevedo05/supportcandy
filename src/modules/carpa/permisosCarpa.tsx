@@ -4,7 +4,8 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 // backend/middleware/permisosCarpa.js). El frontend solo los usa para mostrar u ocultar botones;
 // el que realmente bloquea es el backend con 403.
 export type PermisoCarpa =
-  | 'ventas_crear' | 'ventas_reimprimir' | 'ventas_anular_propias_hoy' | 'ventas_anular_cualquiera' | 'ventas_hora_anterior_hoy' | 'ventas_fecha_anterior'
+  | 'ventas_crear' | 'ventas_reimprimir' | 'ventas_anular_propias_caja' | 'ventas_anular_cualquiera' | 'ventas_hora_anterior_caja' | 'ventas_fecha_anterior'
+  | 'cajas_operar' | 'cajas_ver_todas' | 'cajas_reabrir'
   | 'productos_ver' | 'productos_crear' | 'productos_editar' | 'productos_importar'
   | 'mov_reposicion' | 'mov_merma' | 'mov_carga_inicial' | 'mov_ajuste' | 'mov_anular'
   | 'resumen_hoy' | 'resumen_completo' | 'exportar'
