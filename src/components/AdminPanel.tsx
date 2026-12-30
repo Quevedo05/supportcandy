@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useFormularios } from '../context/FormulariosContext';
 import { useEtapas, type Etapa } from '../context/EtapasContext';
-import { X, Plus, Trash2, Eye, EyeOff, Users, FileText, Mail, CheckCircle2, ShieldCheck, KeyRound, Settings, ChevronUp, ChevronDown, Pencil, UserCheck } from 'lucide-react';
+import { X, Plus, Trash2, Eye, EyeOff, Users, FileText, Mail, CheckCircle2, ShieldCheck, KeyRound, Settings, ChevronUp, ChevronDown, Pencil, UserCheck, Copy, AlertTriangle } from 'lucide-react';
 import { FormulariosPanel } from './FormulariosPanel';
 import { RevisoresPanel } from './RevisoresPanel';
 
@@ -62,6 +62,10 @@ export function AdminPanel() {
   const [erroresForm, setErroresForm] = useState<Record<string, string>>({});
   const [enviando, setEnviando] = useState(false);
   const [invitacionEnviada, setInvitacionEnviada] = useState(false);
+  const [errorCrear, setErrorCrear] = useState('');
+  // Si el correo falla el usuario se crea igual: el admin recibe el aviso y el link para copiarlo
+  const [avisoLink, setAvisoLink] = useState<{ nombre: string; aviso: string; link: string; tipo: 'alta' | 'reset' } | null>(null);
+  const [linkCopiado, setLinkCopiado] = useState(false);
   const [modalEstados, setModalEstados] = useState<{ usuarioId: string; nombre: string; estados: string[] } | null>(null);
   const [guardandoEstados, setGuardandoEstados] = useState(false);
   const [resetandoId, setResetandoId] = useState<string | null>(null);
@@ -88,8 +92,23 @@ export function AdminPanel() {
   const resetModal = () => {
     setFormData({ nombre: '', email: '', rol: 'contribuidor', modulo: 'tickets', formularioId: '' });
     setErroresForm({});
+    setErrorCrear('');
     setInvitacionEnviada(false);
+    setAvisoLink(null);
+    setLinkCopiado(false);
     setMostrarModal(false);
+  };
+
+  const copiarLink = async (link: string) => {
+    try {
+      await navigator.clipboard.writeText(link);
+      setLinkCopiado(true);
+    } catch {
+      // Sin permiso de portapapeles (por ejemplo HTTP): se selecciona el texto para copiarlo a mano
+      const el = document.getElementById('link-activacion') as HTMLInputElement | null;
+      el?.focus(); el?.select();
+      setErrorCrear('No se pudo copiar solo: el link quedó seleccionado, copialo con Ctrl+C.');
+    }
   };
 
   const handleCreateUsuario = async (e: React.FormEvent) => {
@@ -104,6 +123,7 @@ export function AdminPanel() {
     setErroresForm(errores);
     if (Object.keys(errores).length > 0) return;
 
+    setErrorCrear('');
     setEnviando(true);
     try {
       const token = localStorage.getItem('sc_token');
@@ -118,12 +138,27 @@ export function AdminPanel() {
           formularioId: formData.modulo === 'comite' ? formData.formularioId : undefined,
         }),
       });
+      const data = await res.json().catch(() => ({} as Record<string, unknown>));
       if (res.status === 409) { setErroresForm({ email: 'Este email ya está registrado' }); return; }
-      if (!res.ok) { setErroresForm({ email: 'Error al crear el usuario. Intentá de nuevo.' }); return; }
+      if (!res.ok) {
+        const errs = (data.errores ?? {}) as Record<string, string>;
+        setErroresForm(errs);
+        // Los errores de campos sin input propio (módulo, rol) y cualquier otro se ven en el aviso rojo
+        const extras = Object.entries(errs).filter(([k]) => !['nombre', 'email', 'formularioId'].includes(k)).map(([, v]) => v);
+        const base = typeof data.error === 'string' ? data.error
+          : res.status === 401 ? 'La sesión venció. Volvé a iniciar sesión.'
+          : res.status === 403 ? 'No tenés permiso para crear usuarios.'
+          : `El servidor no pudo crear el usuario (HTTP ${res.status}).`;
+        setErrorCrear([base, ...extras].join(' — '));
+        return;
+      }
+      if (data.invitacionEnviada === false && typeof data.linkActivacion === 'string') {
+        setAvisoLink({ nombre: formData.nombre.trim(), aviso: String(data.avisoCorreo ?? 'No se pudo enviar el correo.'), link: data.linkActivacion, tipo: 'alta' });
+      }
       setInvitacionEnviada(true);
       fetchUsuarios();
     } catch {
-      setErroresForm({ email: 'Error de conexión. Intentá de nuevo.' });
+      setErrorCrear('Error de conexión: el servidor no respondió. Revisá si el usuario ya aparece en la lista antes de reintentar.');
     } finally {
       setEnviando(false);
     }
@@ -180,8 +215,15 @@ export function AdminPanel() {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (res.ok) {
-        setResetOkId(usuarioId);
-        setTimeout(() => setResetOkId(null), 3000);
+        const data = await res.json().catch(() => ({} as Record<string, unknown>));
+        if (data.invitacionEnviada === false && typeof data.linkActivacion === 'string') {
+          const u = usuariosDB.find(x => x.usuarioId === usuarioId);
+          setAvisoLink({ nombre: u?.nombre ?? '', aviso: String(data.avisoCorreo ?? 'No se pudo enviar el correo.'), link: data.linkActivacion, tipo: 'reset' });
+          setLinkCopiado(false);
+        } else {
+          setResetOkId(usuarioId);
+          setTimeout(() => setResetOkId(null), 3000);
+        }
       } else {
         const data = await res.json().catch(() => ({}));
         alert(data.error || 'Error al resetear la contraseña');
@@ -540,6 +582,31 @@ export function AdminPanel() {
         );
       })()}
 
+      {/* Reseteo de contraseña con el correo caído: el admin copia el link */}
+      {avisoLink?.tipo === 'reset' && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-lg shadow-xl max-w-md w-full p-6" data-testid="aviso-correo-reset">
+            <div className="flex justify-between items-center mb-4">
+              <h3 className="text-lg font-bold text-gray-900">Contraseña restablecida</h3>
+              <button onClick={() => { setAvisoLink(null); setLinkCopiado(false); setErrorCrear(''); }} className="text-gray-500 hover:text-gray-700"><X size={22} /></button>
+            </div>
+            <div className="bg-amber-50 border border-amber-300 rounded-lg p-3 mb-3 flex gap-2">
+              <AlertTriangle size={18} className="text-amber-600 flex-shrink-0 mt-0.5" />
+              <p className="text-amber-900 text-sm">
+                <strong>No se pudo enviar el correo</strong>{avisoLink.nombre ? ` a ${avisoLink.nombre}` : ''}. {avisoLink.aviso} Pasale este link por otro medio (vale 48 horas):
+              </p>
+            </div>
+            <input id="link-activacion" readOnly value={avisoLink.link} onFocus={(e) => e.currentTarget.select()}
+              className="w-full px-3 py-2 border border-gray-300 rounded-lg text-xs font-mono mb-2" />
+            <button onClick={() => copiarLink(avisoLink.link)}
+              className="w-full flex items-center justify-center gap-2 px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white font-medium rounded-lg transition mb-2">
+              <Copy size={16} /> {linkCopiado ? '¡Link copiado!' : 'Copiar link de activación'}
+            </button>
+            {errorCrear && <p className="text-xs text-red-600">{errorCrear}</p>}
+          </div>
+        </div>
+      )}
+
       {/* Modal de invitar usuario */}
       {mostrarModal && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
@@ -553,18 +620,46 @@ export function AdminPanel() {
 
             {invitacionEnviada ? (
               <div className="text-center py-4">
-                <CheckCircle2 size={56} className="text-emerald-500 mx-auto mb-4" />
-                <h4 className="text-lg font-bold text-gray-900 mb-2">¡Invitación enviada!</h4>
-                <p className="text-gray-600 text-sm mb-1">
-                  Se envió un email a <strong>{formData.email}</strong> con el link de activación.
-                </p>
-                <p className="text-gray-500 text-xs mb-6">El link expira en 48 horas.</p>
+                {avisoLink ? (
+                  <div className="text-left" data-testid="aviso-correo">
+                    <CheckCircle2 size={48} className="text-emerald-500 mx-auto mb-3" />
+                    <h4 className="text-lg font-bold text-gray-900 mb-2 text-center">Usuario creado</h4>
+                    <div className="bg-amber-50 border border-amber-300 rounded-lg p-3 mb-3 flex gap-2">
+                      <AlertTriangle size={18} className="text-amber-600 flex-shrink-0 mt-0.5" />
+                      <p className="text-amber-900 text-sm">
+                        <strong>No se pudo enviar el correo</strong> a {formData.email}. {avisoLink.aviso} Pasale este link de activación por otro medio (vale 48 horas):
+                      </p>
+                    </div>
+                    <input id="link-activacion" readOnly value={avisoLink.link} onFocus={(e) => e.currentTarget.select()}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg text-xs font-mono mb-2" />
+                    <button onClick={() => copiarLink(avisoLink.link)} data-testid="copiar-link"
+                      className="w-full flex items-center justify-center gap-2 px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white font-medium rounded-lg transition mb-2">
+                      <Copy size={16} /> {linkCopiado ? '¡Link copiado!' : 'Copiar link de activación'}
+                    </button>
+                    {errorCrear && <p className="text-xs text-red-600 mb-2">{errorCrear}</p>}
+                    <p className="text-gray-500 text-xs mb-4 text-center">Tratalo como una contraseña: quien lo tenga puede activar la cuenta.</p>
+                  </div>
+                ) : (
+                  <>
+                    <CheckCircle2 size={56} className="text-emerald-500 mx-auto mb-4" />
+                    <h4 className="text-lg font-bold text-gray-900 mb-2">¡Invitación enviada!</h4>
+                    <p className="text-gray-600 text-sm mb-1">
+                      Se envió un email a <strong>{formData.email}</strong> con el link de activación.
+                    </p>
+                    <p className="text-gray-500 text-xs mb-6">El link expira en 48 horas.</p>
+                  </>
+                )}
                 <button onClick={resetModal} className="px-6 py-2 bg-blue-600 text-white font-medium rounded-lg hover:bg-blue-700 transition">
                   Cerrar
                 </button>
               </div>
             ) : (
               <form onSubmit={handleCreateUsuario} className="space-y-4">
+                {errorCrear && (
+                  <div role="alert" data-testid="error-crear-usuario" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-700">
+                    {errorCrear}
+                  </div>
+                )}
                 <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 flex items-start gap-2">
                   <Mail size={16} className="text-blue-600 mt-0.5 flex-shrink-0" />
                   <p className="text-blue-700 text-xs">

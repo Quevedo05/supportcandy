@@ -13,7 +13,7 @@ function resolveIpv4(hostname) {
   });
 }
 
-async function makeTransporter(host, port, user, pass) {
+async function makeTransporter(host, port, user, pass, extra = {}) {
   const resolvedHost = await resolveIpv4(host);
   return nodemailer.createTransport({
     host: resolvedHost,
@@ -21,29 +21,53 @@ async function makeTransporter(host, port, user, pass) {
     secure: false,
     auth: { user, pass },
     tls: { servername: host },
+    ...extra,
   });
 }
 
-function getTransporter() {
+function getTransporter(extra = {}) {
   return makeTransporter(
     process.env.SMTP_HOST,
     parseInt(process.env.SMTP_PORT || '587', 10),
     process.env.SMTP_USER,
     process.env.SMTP_PASS,
+    extra,
   );
 }
 
-async function enviarInvitacion({ nombre, email, token, modulo, rol }) {
-  const sistemaUrl = process.env.SISTEMA_URL || 'https://sistema.agenciacalidadsanjuan.com.ar';
-  const link = `${sistemaUrl}/?activar=${token}`;
+// Invitaciones y reseteos los dispara un admin desde una pantalla: si el SMTP no responde, hay que
+// avisarle en segundos (con los plazos por defecto de nodemailer esperaba hasta 30 s o 2 min).
+const TIMEOUTS_ADMIN = { connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 20000 };
 
-  const sistemaLabel = modulo === 'savean' ? 'SAVEAN — Guías de Origen Fitosanitario' : 'Sistema de Tickets';
+// Link de activación (el mismo que va en el correo). Solo se devuelve al admin cuando el correo falla.
+function armarLinkActivacion(token) {
+  const sistemaUrl = process.env.SISTEMA_URL || 'https://sistema.agenciacalidadsanjuan.com.ar';
+  return `${sistemaUrl}/?activar=${token}`;
+}
+
+// Motivo legible de un error de correo (sin datos sensibles)
+function motivoCorreo(err) {
+  const c = err && err.code;
+  if (!process.env.SMTP_HOST) return 'El servidor de correo no está configurado (falta SMTP_HOST).';
+  if (c === 'EAUTH') return 'El servidor de correo rechazó el usuario o la contraseña.';
+  if (c === 'ECONNREFUSED' || /ECONNREFUSED/.test((err && err.message) || '')) return 'El servidor de correo rechazó la conexión.';
+  if (c === 'ETIMEDOUT' || c === 'ESOCKET' || c === 'ECONNECTION') return 'El servidor de correo no respondió a tiempo.';
+  if (c === 'EENVELOPE') return 'La dirección de correo fue rechazada.';
+  return 'No se pudo enviar el correo.';
+}
+
+async function enviarInvitacion({ nombre, email, token, modulo, rol }) {
+  const link = armarLinkActivacion(token);
+
+  const sistemaLabel = modulo === 'savean' ? 'SAVEAN — Guías de Origen Fitosanitario'
+    : modulo === 'carpa' ? 'Carpa (Ventas)' : 'Sistema de Tickets';
   const rolLabel =
     modulo === 'savean'
       ? rol === 'admin' ? 'Director / Agencia' : 'Inspector Barrerista'
+      : modulo === 'carpa' ? 'Operativo'
       : rol === 'admin' ? 'Administrador' : 'Colaborador';
 
-  const transporter = await getTransporter();
+  const transporter = await getTransporter(TIMEOUTS_ADMIN);
   await transporter.sendMail({
     from: `"Agencia de Calidad San Juan" <${process.env.SMTP_FROM}>`,
     to: email,
@@ -264,9 +288,9 @@ async function enviarResetPassword({ nombre, email, token, modulo, rol }) {
   const sistemaUrl = process.env.SISTEMA_URL || 'https://sistema.agenciacalidadsanjuan.com.ar';
   const link = `${sistemaUrl}/?activar=${token}`;
 
-  const sistemaLabel = modulo === 'savean' ? 'SAVEAN — Guías de Origen Fitosanitario' : 'Sistema de Tickets';
+  const sistemaLabel = modulo === 'savean' ? 'SAVEAN — Guías de Origen Fitosanitario' : modulo === 'carpa' ? 'Carpa (Ventas)' : 'Sistema de Tickets';
 
-  const transporter = await getTransporter();
+  const transporter = await getTransporter(TIMEOUTS_ADMIN);
   await transporter.sendMail({
     from: `"Agencia de Calidad San Juan" <${process.env.SMTP_FROM}>`,
     to: email,
@@ -471,4 +495,4 @@ async function enviarInvitacionSavean({ nombre, email, token, rol }) {
   });
 }
 
-module.exports = { enviarInvitacion, enviarResetPassword, enviarAsignacionTicket, enviarGuiaPorEmail, enviarIngresoPorEmail, enviarInvitacionSavean };
+module.exports = { armarLinkActivacion, motivoCorreo, enviarInvitacion, enviarResetPassword, enviarAsignacionTicket, enviarGuiaPorEmail, enviarIngresoPorEmail, enviarInvitacionSavean };

@@ -6,7 +6,7 @@ const { pool } = require('../db/connection');
 const { autenticar } = require('../middleware/auth');
 const { soloAdmin } = require('../middleware/adminOnly');
 const { soloModulo } = require('../middleware/soloModulo');
-const { enviarInvitacion, enviarResetPassword } = require('../services/mailer');
+const { enviarInvitacion, enviarResetPassword, armarLinkActivacion, motivoCorreo } = require('../services/mailer');
 
 const router = express.Router();
 
@@ -45,17 +45,26 @@ router.get('/', async (_req, res) => {
   }
 });
 
-// POST /api/usuarios — crea usuario y envía invitación por email
+// POST /api/usuarios — crea usuario y envía invitación por email.
+// Si el correo falla, el usuario se crea igual: la respuesta trae avisoCorreo y linkActivacion
+// (solo para el admin que lo creó; el link NO se escribe en los logs).
+const MODULOS_USUARIO = ['tickets', 'savean', 'comite', 'carpa'];
+const ROLES_USUARIO = ['admin', 'contribuidor', 'inspector', 'supervisor', 'sanidad', 'punto_control', 'visor_rivadavia'];
+
 router.post('/', soloAdmin, async (req, res) => {
   try {
-    const { nombre, email, rol, modulo = 'tickets', formularioId } = req.body;
+    const { nombre, email, rol, modulo = 'tickets', formularioId } = req.body || {};
 
     const errores = {};
-    if (!nombre || nombre.trim().length < 2) errores.nombre = 'El nombre debe tener al menos 2 caracteres';
+    if (typeof nombre !== 'string' || nombre.trim().length < 2) errores.nombre = 'El nombre debe tener al menos 2 caracteres';
+    else if (nombre.trim().length > 100) errores.nombre = 'El nombre no puede tener más de 100 caracteres';
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!email || !emailRegex.test(email.trim())) errores.email = 'El email no es válido';
-    if (!['tickets', 'savean', 'comite'].includes(modulo)) errores.modulo = 'Módulo inválido';
-    if (modulo !== 'comite' && (!rol || !['admin', 'contribuidor', 'inspector', 'supervisor', 'sanidad', 'punto_control', 'visor_rivadavia'].includes(rol))) {
+    if (typeof email !== 'string' || !emailRegex.test(email.trim())) errores.email = 'El email no es válido';
+    else if (email.trim().length > 255) errores.email = 'El email no puede tener más de 255 caracteres';
+    if (!MODULOS_USUARIO.includes(modulo)) errores.modulo = 'Módulo inválido';
+    if (modulo === 'carpa') {
+      if (rol !== 'operativo') errores.rol = 'En Carpa el rol debe ser Operativo';
+    } else if (modulo !== 'comite' && (!rol || !ROLES_USUARIO.includes(rol))) {
       errores.rol = 'Rol inválido';
     }
     if (modulo === 'comite' && !formularioId) errores.formularioId = 'El programa es requerido para usuarios de comité';
@@ -73,17 +82,32 @@ router.post('/', soloAdmin, async (req, res) => {
     const token = crypto.randomBytes(32).toString('hex');
     const expires = new Date(Date.now() + 48 * 60 * 60 * 1000);
 
-    await pool.query(
-      `INSERT INTO usuarios (usuarioId, nombre, email, password_hash, rol, modulo, activo, invitation_token, invitation_expires_at, formularioId)
-       VALUES (?, ?, ?, '', ?, ?, 1, ?, ?, ?)`,
-      [usuarioId, nombre.trim(), emailNorm, rolFinal, modulo, token, expires, formularioId || null]
-    );
+    try {
+      await pool.query(
+        `INSERT INTO usuarios (usuarioId, nombre, email, password_hash, rol, modulo, activo, invitation_token, invitation_expires_at, formularioId)
+         VALUES (?, ?, ?, '', ?, ?, 1, ?, ?, ?)`,
+        [usuarioId, nombre.trim(), emailNorm, rolFinal, modulo, token, expires, formularioId || null]
+      );
+    } catch (dbErr) {
+      console.error('[POST /usuarios] INSERT:', dbErr.code, dbErr.sqlMessage || dbErr.message);
+      if (dbErr.code === 'ER_DUP_ENTRY') return res.status(409).json({ error: 'Este email ya está registrado' });
+      if (dbErr.code === 'ER_DATA_TOO_LONG' && /rol|enum/i.test(dbErr.sqlMessage || '')) {
+        return res.status(500).json({ error: `La base de datos no acepta el rol "${rolFinal}": falta el valor en el ENUM usuarios.rol. Avisar al desarrollador.`, codigo: 'ROL_NO_SOPORTADO_EN_BASE' });
+      }
+      if (dbErr.code === 'WARN_DATA_TRUNCATED' || dbErr.errno === 1265) {
+        return res.status(500).json({ error: `La base de datos no acepta el rol "${rolFinal}": falta el valor en el ENUM usuarios.rol. Avisar al desarrollador.`, codigo: 'ROL_NO_SOPORTADO_EN_BASE' });
+      }
+      if (dbErr.code === 'ER_DATA_TOO_LONG') return res.status(400).json({ error: 'Datos inválidos', errores: { nombre: 'Algún dato es demasiado largo.' } });
+      if (dbErr.code === 'ER_NO_REFERENCED_ROW_2' || dbErr.errno === 1452) return res.status(400).json({ error: 'Datos inválidos', errores: { formularioId: 'El programa elegido no existe.' } });
+      return res.status(500).json({ error: `No se pudo guardar el usuario (error de base de datos ${dbErr.code || 'desconocido'}).`, codigo: 'ERROR_BASE' });
+    }
 
+    let mailError = null;
     try {
       await enviarInvitacion({ nombre: nombre.trim(), email: emailNorm, token, modulo, rol: rolFinal });
     } catch (mailErr) {
-      console.error('[Mailer] Error enviando invitación:', mailErr.message);
-      // No fallar el request si el mail falla — el admin puede reenviar
+      mailError = mailErr;
+      console.error('[Mailer] Error enviando invitación:', mailErr.code || '', mailErr.message);
     }
 
     const [newRows] = await pool.query(
@@ -91,10 +115,15 @@ router.post('/', soloAdmin, async (req, res) => {
       [usuarioId]
     );
 
-    return res.status(201).json({ ...formatUsuario(newRows[0]), invitacionEnviada: true });
+    const out = { ...formatUsuario(newRows[0]), invitacionEnviada: !mailError };
+    if (mailError) {
+      out.avisoCorreo = motivoCorreo(mailError);
+      out.linkActivacion = armarLinkActivacion(token);   // solo en esta respuesta al admin; no se loguea
+    }
+    return res.status(201).json(out);
   } catch (err) {
-    console.error('[POST /usuarios]', err);
-    return res.status(500).json({ error: 'Error interno del servidor' });
+    console.error('[POST /usuarios]', err.code || '', err.message);
+    return res.status(500).json({ error: 'Error interno del servidor', codigo: 'ERROR_INTERNO' });
   }
 });
 
@@ -214,13 +243,19 @@ router.patch('/:usuarioId/resetear-password', soloAdmin, async (req, res) => {
       [token, expires, usuarioId]
     );
 
+    let mailError = null;
     try {
       await enviarResetPassword({ nombre: u.nombre, email: u.email, token, modulo: u.modulo, rol: u.rol });
     } catch (mailErr) {
-      console.error('[Mailer] Error enviando reset de contraseña:', mailErr.message);
+      mailError = mailErr;
+      console.error('[Mailer] Error enviando reset de contraseña:', mailErr.code || '', mailErr.message);
     }
 
-    return res.status(200).json({ ok: true });
+    if (mailError) {
+      // El link va solo en esta respuesta al admin; no se loguea
+      return res.status(200).json({ ok: true, invitacionEnviada: false, avisoCorreo: motivoCorreo(mailError), linkActivacion: armarLinkActivacion(token) });
+    }
+    return res.status(200).json({ ok: true, invitacionEnviada: true });
   } catch (err) {
     console.error('[PATCH /usuarios/:id/resetear-password]', err);
     return res.status(500).json({ error: 'Error interno del servidor' });
