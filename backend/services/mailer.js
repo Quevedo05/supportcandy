@@ -37,10 +37,12 @@ async function enviarInvitacion({ nombre, email, token, modulo, rol }) {
   const sistemaUrl = process.env.SISTEMA_URL || 'https://sistema.agenciacalidadsanjuan.com.ar';
   const link = `${sistemaUrl}/?activar=${token}`;
 
-  const sistemaLabel = modulo === 'savean' ? 'SAVEAN — Guías de Origen Fitosanitario' : 'Sistema de Tickets';
+  const sistemaLabel = modulo === 'savean' ? 'SAVEAN — Guías de Origen Fitosanitario'
+    : modulo === 'carpa' ? 'Carpa (Ventas)' : 'Sistema de Tickets';
   const rolLabel =
     modulo === 'savean'
       ? rol === 'admin' ? 'Director / Agencia' : 'Inspector Barrerista'
+      : modulo === 'carpa' ? 'Operativo'
       : rol === 'admin' ? 'Administrador' : 'Colaborador';
 
   const transporter = await getTransporter();
@@ -264,7 +266,7 @@ async function enviarResetPassword({ nombre, email, token, modulo, rol }) {
   const sistemaUrl = process.env.SISTEMA_URL || 'https://sistema.agenciacalidadsanjuan.com.ar';
   const link = `${sistemaUrl}/?activar=${token}`;
 
-  const sistemaLabel = modulo === 'savean' ? 'SAVEAN — Guías de Origen Fitosanitario' : 'Sistema de Tickets';
+  const sistemaLabel = modulo === 'savean' ? 'SAVEAN — Guías de Origen Fitosanitario' : modulo === 'carpa' ? 'Carpa (Ventas)' : 'Sistema de Tickets';
 
   const transporter = await getTransporter();
   await transporter.sendMail({

@@ -48,14 +48,19 @@ router.get('/', async (_req, res) => {
 // POST /api/usuarios — crea usuario y envía invitación por email
 router.post('/', soloAdmin, async (req, res) => {
   try {
-    const { nombre, email, rol, modulo = 'tickets', formularioId } = req.body;
+    const { nombre, email, rol, modulo = 'tickets', formularioId } = req.body || {};
 
     const errores = {};
-    if (!nombre || nombre.trim().length < 2) errores.nombre = 'El nombre debe tener al menos 2 caracteres';
+    if (typeof nombre !== 'string' || nombre.trim().length < 2) errores.nombre = 'El nombre debe tener al menos 2 caracteres';
+    else if (nombre.trim().length > 100) errores.nombre = 'El nombre no puede tener más de 100 caracteres';
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!email || !emailRegex.test(email.trim())) errores.email = 'El email no es válido';
-    if (!['tickets', 'savean', 'comite'].includes(modulo)) errores.modulo = 'Módulo inválido';
-    if (modulo !== 'comite' && (!rol || !['admin', 'contribuidor', 'inspector', 'supervisor', 'sanidad', 'punto_control', 'visor_rivadavia'].includes(rol))) {
+    if (typeof email !== 'string' || !emailRegex.test(email.trim())) errores.email = 'El email no es válido';
+    else if (email.trim().length > 255) errores.email = 'El email no puede tener más de 255 caracteres';
+    if (!['tickets', 'savean', 'comite', 'carpa'].includes(modulo)) errores.modulo = 'Módulo inválido';
+    if (modulo === 'carpa') {
+      // Carpa: única combinación nueva permitida, módulo carpa + rol operativo
+      if (rol !== 'operativo') errores.rol = 'En Carpa el rol debe ser Operativo';
+    } else if (modulo !== 'comite' && (!rol || !['admin', 'contribuidor', 'inspector', 'supervisor', 'sanidad', 'punto_control', 'visor_rivadavia'].includes(rol))) {
       errores.rol = 'Rol inválido';
     }
     if (modulo === 'comite' && !formularioId) errores.formularioId = 'El programa es requerido para usuarios de comité';
@@ -183,8 +188,9 @@ router.patch('/:usuarioId/rol', soloAdmin, async (req, res) => {
       return res.status(400).json({ error: 'Rol inválido' });
     }
 
-    const [rows] = await pool.query('SELECT usuarioId FROM usuarios WHERE usuarioId = ?', [usuarioId]);
+    const [rows] = await pool.query('SELECT usuarioId, modulo FROM usuarios WHERE usuarioId = ?', [usuarioId]);
     if (rows.length === 0) return res.status(404).json({ error: 'Usuario no encontrado' });
+    if (rows[0].modulo === 'carpa') return res.status(400).json({ error: 'Los usuarios de Carpa son siempre Operativos: no se les cambia el rol.' });
 
     await pool.query('UPDATE usuarios SET rol = ? WHERE usuarioId = ?', [rol, usuarioId]);
     return res.status(200).json({ usuarioId, rol });

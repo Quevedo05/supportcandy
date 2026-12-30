@@ -41,7 +41,7 @@ export function ActivarCuenta({ token }: Props) {
 
   const handleActivar = async () => {
     setErr('');
-    if (pass.length < 6) { setErr('La contraseña debe tener al menos 6 caracteres.'); return; }
+    if (pass.length < 8) { setErr('La contraseña debe tener al menos 8 caracteres.'); return; }
     if (pass !== passConfirm) { setErr('Las contraseñas no coinciden.'); return; }
 
     setProcesando(true);
@@ -54,7 +54,11 @@ export function ActivarCuenta({ token }: Props) {
 
       if (res.status === 404) { setErr('Token inválido o ya utilizado.'); return; }
       if (res.status === 410) { setErr('El link expiró. Pedile al administrador que te reenvíe la invitación.'); return; }
-      if (!res.ok) { setErr('Error al activar la cuenta. Intentá de nuevo.'); return; }
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({} as { error?: string }));
+        setErr(d.error || `Error al activar la cuenta (HTTP ${res.status}). Intentá de nuevo.`);
+        return;
+      }
 
       const data = await res.json();
       localStorage.setItem('sc_token', data.token);
@@ -132,13 +136,14 @@ export function ActivarCuenta({ token }: Props) {
   }
 
   const u = usuarioPendiente;
-  const sistemaLabel = u.modulo === 'savean' ? 'SAVEAN — Guías de Origen' : 'Sistema de Tickets';
+  const sistemaLabel = u.modulo === 'savean' ? 'SAVEAN — Guías de Origen' : u.modulo === 'carpa' ? 'Carpa (Ventas)' : 'Sistema de Tickets';
   const rolLabel =
     u.modulo === 'savean'
       ? u.rol === 'admin'          ? 'Administrador'
       : u.rol === 'sanidad'        ? 'Sanidad'
       : u.rol === 'punto_control'  ? 'Punto de Control'
       : 'Inspector'
+      : u.modulo === 'carpa' ? 'Operativo'
       : u.rol === 'admin' ? 'Administrador' : 'Usuario';
 
   return (
@@ -195,7 +200,7 @@ export function ActivarCuenta({ token }: Props) {
                   type={showPass ? 'text' : 'password'}
                   value={pass}
                   onChange={(e) => setPass(e.target.value)}
-                  placeholder="Mínimo 6 caracteres"
+                  placeholder="Mínimo 8 caracteres"
                   className="w-full pl-9 pr-10 py-3 border-2 border-slate-200 rounded-lg focus:outline-none focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20 transition text-sm"
                 />
                 <button

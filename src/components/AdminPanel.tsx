@@ -62,6 +62,7 @@ export function AdminPanel() {
   const [erroresForm, setErroresForm] = useState<Record<string, string>>({});
   const [enviando, setEnviando] = useState(false);
   const [invitacionEnviada, setInvitacionEnviada] = useState(false);
+  const [errorCrear, setErrorCrear] = useState('');
   const [modalEstados, setModalEstados] = useState<{ usuarioId: string; nombre: string; estados: string[] } | null>(null);
   const [guardandoEstados, setGuardandoEstados] = useState(false);
   const [resetandoId, setResetandoId] = useState<string | null>(null);
@@ -88,6 +89,7 @@ export function AdminPanel() {
   const resetModal = () => {
     setFormData({ nombre: '', email: '', rol: 'contribuidor', modulo: 'tickets', formularioId: '' });
     setErroresForm({});
+    setErrorCrear('');
     setInvitacionEnviada(false);
     setMostrarModal(false);
   };
@@ -104,6 +106,7 @@ export function AdminPanel() {
     setErroresForm(errores);
     if (Object.keys(errores).length > 0) return;
 
+    setErrorCrear('');
     setEnviando(true);
     try {
       const token = localStorage.getItem('sc_token');
@@ -118,12 +121,26 @@ export function AdminPanel() {
           formularioId: formData.modulo === 'comite' ? formData.formularioId : undefined,
         }),
       });
+      const data = await res.json().catch(() => ({} as Record<string, unknown>));
       if (res.status === 409) { setErroresForm({ email: 'Este email ya está registrado' }); return; }
-      if (!res.ok) { setErroresForm({ email: 'Error al crear el usuario. Intentá de nuevo.' }); return; }
+      if (!res.ok) {
+        // Cada error de campo que devuelve el backend se muestra en su campo; el resto, en el aviso rojo
+        const errs = (data.errores ?? {}) as Record<string, string>;
+        setErroresForm(errs);
+        const camposConLugar = ['nombre', 'email', 'modulo', 'rol', 'formularioId'];
+        const sueltos = Object.entries(errs).filter(([k]) => !camposConLugar.includes(k)).map(([, v]) => v);
+        const hayCampos = Object.keys(errs).length > 0;
+        const base = hayCampos ? '' : typeof data.error === 'string' ? data.error
+          : res.status === 401 ? 'La sesión venció. Volvé a iniciar sesión.'
+          : res.status === 403 ? 'No tenés permiso para crear usuarios.'
+          : `El servidor no pudo crear el usuario (HTTP ${res.status}).`;
+        setErrorCrear([base, ...sueltos].filter(Boolean).join(' — ') || 'Revisá los campos marcados en rojo.');
+        return;
+      }
       setInvitacionEnviada(true);
       fetchUsuarios();
     } catch {
-      setErroresForm({ email: 'Error de conexión. Intentá de nuevo.' });
+      setErrorCrear('Error de conexión: el servidor no respondió. Revisá si el usuario ya aparece en la lista antes de reintentar.');
     } finally {
       setEnviando(false);
     }
@@ -377,15 +394,16 @@ export function AdminPanel() {
 
           {/* Tabla de usuarios */}
       {(() => {
-        const MODULOS_ORDEN = ['tickets', 'savean', 'comite'] as const;
-        const MODULO_LABEL: Record<string, string> = { tickets: 'Tickets', savean: 'SAVEAN', comite: 'Comité' };
+        const MODULOS_ORDEN = ['tickets', 'savean', 'comite', 'carpa'] as const;
+        const MODULO_LABEL: Record<string, string> = { tickets: 'Tickets', savean: 'SAVEAN', comite: 'Comité', carpa: 'Carpa' };
         const MODULO_COLOR: Record<string, string> = {
           tickets: 'bg-indigo-600',
           savean: 'bg-cyan-600',
           comite: 'bg-amber-500',
+          carpa: 'bg-emerald-700',
         };
-        const ROLES_ORDEN = ['admin', 'supervisor', 'inspector', 'contribuidor', 'visor_rivadavia'];
-        const ROL_LABEL: Record<string, string> = { admin: 'Admin', supervisor: 'Supervisor', inspector: 'Inspector', contribuidor: 'Operativo', visor_rivadavia: 'Visor Rivadavia' };
+        const ROLES_ORDEN = ['admin', 'supervisor', 'inspector', 'contribuidor', 'visor_rivadavia', 'operativo'];
+        const ROL_LABEL: Record<string, string> = { admin: 'Admin', supervisor: 'Supervisor', inspector: 'Inspector', contribuidor: 'Operativo', visor_rivadavia: 'Visor Rivadavia', operativo: 'Operativo' };
 
         const grupos = MODULOS_ORDEN
           .map(modulo => ({
@@ -565,6 +583,11 @@ export function AdminPanel() {
               </div>
             ) : (
               <form onSubmit={handleCreateUsuario} className="space-y-4">
+                {errorCrear && (
+                  <div role="alert" data-testid="error-crear-usuario" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-700">
+                    {errorCrear}
+                  </div>
+                )}
                 <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 flex items-start gap-2">
                   <Mail size={16} className="text-blue-600 mt-0.5 flex-shrink-0" />
                   <p className="text-blue-700 text-xs">
@@ -617,6 +640,7 @@ export function AdminPanel() {
                     <option value="comite">Comité de Análisis</option>
                     <option value="carpa">Carpa (Ventas)</option>
                   </select>
+                  {erroresForm.modulo && <p className="text-xs text-red-600 mt-1" data-testid="error-modulo">{erroresForm.modulo}</p>}
                 </div>
 
                 {formData.modulo === 'comite' && (
@@ -663,6 +687,7 @@ export function AdminPanel() {
                         <option value="operativo">Operativo</option>
                       )}
                     </select>
+                    {erroresForm.rol && <p className="text-xs text-red-600 mt-1" data-testid="error-rol">{erroresForm.rol}</p>}
                   </div>
                 )}
 

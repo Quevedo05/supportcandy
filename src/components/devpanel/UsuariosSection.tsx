@@ -40,12 +40,16 @@ const AGENCIA_GRUPOS: GrupoRolDef[] = [
   { label: 'Comité',           filter: u => u.modulo === 'comite' || u.rol === 'comite-contribuidor' },
 ];
 
+const CARPA_GRUPOS: GrupoRolDef[] = [
+  { label: 'Operativos', filter: u => u.rol === 'operativo' },
+];
+
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 const ROL_LABEL: Record<string, string> = {
   admin: 'Admin', inspector: 'Inspector', punto_control: 'Pto. Control',
   sanidad: 'Sanidad', contribuidor: 'Contribuidor', supervisor: 'Supervisor',
-  'comite-contribuidor': 'Comité',
+  'comite-contribuidor': 'Comité', operativo: 'Operativo',
 };
 
 const STATUS: Record<string, string> = { active: 'Activo', pending: 'Pendiente', inactive: 'Inactivo' };
@@ -492,7 +496,12 @@ export function UsuariosSection({
         };
         const res = await fetch(`${apiUrl}/usuarios`, { method: 'POST', headers, body: JSON.stringify(body) });
         const data = await res.json();
-        if (!res.ok) { setFormErr(data.error || `Error ${res.status}`); return; }
+        if (!res.ok) {
+          // Se muestran también los errores de cada campo que devuelve el backend
+          const det = Object.values((data.errores ?? {}) as Record<string, string>);
+          setFormErr([data.error || `Error ${res.status}`, ...det].join(' — '));
+          return;
+        }
       }
 
       clearForm();
@@ -512,6 +521,7 @@ export function UsuariosSection({
 
   const saveanUsers  = usuarios.filter(u => u.modulo === 'savean');
   const agenciaUsers = usuarios.filter(u => u.modulo === 'tickets' || u.modulo === 'comite');
+  const carpaUsers   = usuarios.filter(u => u.modulo === 'carpa');
 
   const countActive   = usuarios.filter(u =>  u.activo && !u.pendiente).length;
   const countPending  = usuarios.filter(u =>  u.pendiente).length;
@@ -536,7 +546,7 @@ export function UsuariosSection({
         <div>
           <h1 className="text-[30px] font-medium leading-tight tracking-[-0.025em] text-gray-900">Usuarios</h1>
           <p className="text-sm text-gray-500 mt-1">
-            {saveanUsers.length} SAVEAN · {agenciaUsers.length} Agencia
+            {saveanUsers.length} SAVEAN · {agenciaUsers.length} Agencia · {carpaUsers.length} Carpa
           </p>
         </div>
         <div className="flex items-center gap-4">
@@ -729,6 +739,13 @@ export function UsuariosSection({
             titulo="Agencia de Calidad San Juan" chipLabel="AGENCIA" chipCls="bg-blue-50 text-blue-700"
             grupos={AGENCIA_GRUPOS} {...tableProps}
           />
+          {carpaUsers.length > 0 && (
+            <UsuariosTabla
+              usuarios={carpaUsers} tipo="agencia"
+              titulo="Carpa (Ventas)" chipLabel="CARPA" chipCls="bg-emerald-50 text-emerald-700"
+              grupos={CARPA_GRUPOS} {...tableProps}
+            />
+          )}
         </div>
       )}
     </div>
