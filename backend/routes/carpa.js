@@ -883,9 +883,15 @@ router.get('/ventas/:id', autenticar, soloCarpa, requierePermiso('ventas_reimpri
 router.post('/ventas', autenticar, soloCarpa, requierePermiso('ventas_crear'), async (req, res) => {
   try {
     // cargar una venta con fecha distinta de hoy ("venta anterior") requiere permiso propio
-    if (req.body?.fecha && !tiene(req, 'ventas_fecha_anterior')) {
+    // Con permiso 'ventas_hora_anterior_hoy' solo se acepta una hora de HOY (día de Argentina); otro día exige
+    // 'ventas_fecha_anterior'. Una fecha inválida no es tema de permisos: sigue de largo y da 400 más abajo.
+    if (req.body?.fecha) {
       const w = paredDeEntrada(req.body.fecha);
-      if (!w || w.slice(0, 10) !== ahoraAR().slice(0, 10)) return respuestaDenegada(res, 'ventas_fecha_anterior');
+      if (w && !tiene(req, 'ventas_fecha_anterior')) {
+        const esHoy = w.slice(0, 10) === ahoraAR().slice(0, 10);
+        if (!esHoy) return respuestaDenegada(res, 'ventas_fecha_anterior');
+        if (!tiene(req, 'ventas_hora_anterior_hoy')) return respuestaDenegada(res, 'ventas_hora_anterior_hoy');
+      }
     }
     const evRaw = await eventoActivoParaEscribir(req, res);
     if (!evRaw) return;

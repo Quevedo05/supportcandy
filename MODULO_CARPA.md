@@ -295,6 +295,7 @@ Los permisos se definen en **un solo archivo**: `backend/middleware/permisosCarp
 | Resumen | cualquier fecha/evento, exporta CSV | solo hoy, sin exportar |
 | Crear/editar/desactivar/importar productos, precios | sí | no |
 | Carga inicial, ajustes, anular movimientos | sí | no |
-| Otros eventos o fechas, crear/editar/cerrar eventos, venta con fecha anterior | sí | no |
+| Cargar una venta con hora anterior | cualquier fecha del evento | solo de hoy (p. ej. si se cortó internet); otro día → 403 |
+| Otros eventos o fechas, crear/editar/cerrar eventos | sí | no |
 
-Cualquier otro rol que entre al módulo recibe los permisos del operativo. Prueba: `node --test backend/tests/carpa_permisos.test.js`.
+Cualquier otro rol que entre al módulo recibe los permisos del operativo. Prueba (necesita MySQL, por defecto 127.0.0.1:3380): `TZ=UTC node --test backend/tests/carpa_permisos.test.js`. Simula las 00:30, 21:30 y 23:30 de Argentina con el servidor en UTC.

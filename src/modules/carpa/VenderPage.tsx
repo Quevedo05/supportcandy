@@ -348,7 +348,9 @@ export function VenderPage() {
     const a = ahoraAR();
     const ahoraLocal = `${a.dia}T${a.hora}`;
     const finLocal = finEvento ? `${finEvento}T23:59` : '';
-    return { min: `${inicioEvento}T00:00`, max: finLocal && finLocal < ahoraLocal ? finLocal : ahoraLocal };
+    // Sin permiso para otras fechas (operativo) solo se puede elegir una hora de HOY
+    const desdeDia = !puede('ventas_fecha_anterior') && a.dia > inicioEvento ? a.dia : inicioEvento;
+    return { min: `${desdeDia}T00:00`, max: finLocal && finLocal < ahoraLocal ? finLocal : ahoraLocal };
   })();
 
   // Confirmar venta
@@ -357,7 +359,7 @@ export function VenderPage() {
     setErrVenta('');
     if (ventaAnterior && fechaPersonalizada) {
       if (fechaPersonalizada > limitesFecha.max) { setErrVenta(`La fecha de la venta no puede ser futura ni posterior al fin del evento (máximo ${fmtFechaHora(limitesFecha.max)}).`); return; }
-      if (fechaPersonalizada < limitesFecha.min) { setErrVenta(`La fecha de la venta no puede ser anterior al inicio del evento (${fmtFechaHora(limitesFecha.min)}).`); return; }
+      if (fechaPersonalizada < limitesFecha.min) { setErrVenta(`La fecha de la venta no puede ser anterior a ${fmtFechaHora(limitesFecha.min)}${puede('ventas_fecha_anterior') ? ' (inicio del evento)' : ' (solo se puede cargar una hora de hoy)'}.`); return; }
     }
     setGuardando(true);
     try {
@@ -615,7 +617,7 @@ export function VenderPage() {
             </div>
 
             {/* Venta anterior (opcional): la fecha queda oculta salvo que se pida */}
-            {puede('ventas_fecha_anterior') && <div>
+            {(puede('ventas_fecha_anterior') || puede('ventas_hora_anterior_hoy')) && <div>
               {!ventaAnterior ? (
                 <button
                   type="button"

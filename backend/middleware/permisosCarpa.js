@@ -12,7 +12,8 @@ const TODOS = [
   'ventas_reimprimir',       // ver el detalle de una venta para reimprimir el comprobante
   'ventas_anular_propias_hoy', // anular SUS ventas del día de hoy (hora Argentina), con motivo
   'ventas_anular_cualquiera',  // anular cualquier venta de cualquier fecha
-  'ventas_fecha_anterior',   // cargar una venta con fecha que no sea hoy
+  'ventas_hora_anterior_hoy', // cargar una venta con hora anterior, SOLO de hoy (p. ej. si se cortó internet)
+  'ventas_fecha_anterior',   // cargar una venta con fecha de otro día
   // Productos
   'productos_ver',           // ver productos, precios y stock
   'productos_crear',
@@ -35,7 +36,7 @@ const TODOS = [
 ];
 
 const SOLO_HOY = new Set([
-  'ventas_crear', 'ventas_reimprimir', 'ventas_anular_propias_hoy',
+  'ventas_crear', 'ventas_hora_anterior_hoy', 'ventas_reimprimir', 'ventas_anular_propias_hoy',
   'productos_ver', 'mov_reposicion', 'mov_merma', 'resumen_hoy',
 ]);
 
