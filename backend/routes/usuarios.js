@@ -212,8 +212,9 @@ router.patch('/:usuarioId/rol', soloAdmin, async (req, res) => {
       return res.status(400).json({ error: 'Rol inválido' });
     }
 
-    const [rows] = await pool.query('SELECT usuarioId FROM usuarios WHERE usuarioId = ?', [usuarioId]);
+    const [rows] = await pool.query('SELECT usuarioId, modulo FROM usuarios WHERE usuarioId = ?', [usuarioId]);
     if (rows.length === 0) return res.status(404).json({ error: 'Usuario no encontrado' });
+    if (rows[0].modulo === 'carpa') return res.status(400).json({ error: 'Los usuarios de Carpa son siempre Operativos: no se les cambia el rol.' });
 
     await pool.query('UPDATE usuarios SET rol = ? WHERE usuarioId = ?', [rol, usuarioId]);
     return res.status(200).json({ usuarioId, rol });

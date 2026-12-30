@@ -141,15 +141,17 @@ export function AdminPanel() {
       const data = await res.json().catch(() => ({} as Record<string, unknown>));
       if (res.status === 409) { setErroresForm({ email: 'Este email ya está registrado' }); return; }
       if (!res.ok) {
+        // Cada error de campo que devuelve el backend se muestra en su campo; el resto, en el aviso rojo
         const errs = (data.errores ?? {}) as Record<string, string>;
         setErroresForm(errs);
-        // Los errores de campos sin input propio (módulo, rol) y cualquier otro se ven en el aviso rojo
-        const extras = Object.entries(errs).filter(([k]) => !['nombre', 'email', 'formularioId'].includes(k)).map(([, v]) => v);
-        const base = typeof data.error === 'string' ? data.error
+        const camposConLugar = ['nombre', 'email', 'modulo', 'rol', 'formularioId'];
+        const sueltos = Object.entries(errs).filter(([k]) => !camposConLugar.includes(k)).map(([, v]) => v);
+        const hayCampos = Object.keys(errs).length > 0;
+        const base = hayCampos ? '' : typeof data.error === 'string' ? data.error
           : res.status === 401 ? 'La sesión venció. Volvé a iniciar sesión.'
           : res.status === 403 ? 'No tenés permiso para crear usuarios.'
           : `El servidor no pudo crear el usuario (HTTP ${res.status}).`;
-        setErrorCrear([base, ...extras].join(' — '));
+        setErrorCrear([base, ...sueltos].filter(Boolean).join(' — ') || 'Revisá los campos marcados en rojo.');
         return;
       }
       if (data.invitacionEnviada === false && typeof data.linkActivacion === 'string') {
@@ -419,15 +421,16 @@ export function AdminPanel() {
 
           {/* Tabla de usuarios */}
       {(() => {
-        const MODULOS_ORDEN = ['tickets', 'savean', 'comite'] as const;
-        const MODULO_LABEL: Record<string, string> = { tickets: 'Tickets', savean: 'SAVEAN', comite: 'Comité' };
+        const MODULOS_ORDEN = ['tickets', 'savean', 'comite', 'carpa'] as const;
+        const MODULO_LABEL: Record<string, string> = { tickets: 'Tickets', savean: 'SAVEAN', comite: 'Comité', carpa: 'Carpa' };
         const MODULO_COLOR: Record<string, string> = {
           tickets: 'bg-indigo-600',
           savean: 'bg-cyan-600',
           comite: 'bg-amber-500',
+          carpa: 'bg-emerald-700',
         };
-        const ROLES_ORDEN = ['admin', 'supervisor', 'inspector', 'contribuidor', 'visor_rivadavia'];
-        const ROL_LABEL: Record<string, string> = { admin: 'Admin', supervisor: 'Supervisor', inspector: 'Inspector', contribuidor: 'Operativo', visor_rivadavia: 'Visor Rivadavia' };
+        const ROLES_ORDEN = ['admin', 'supervisor', 'inspector', 'contribuidor', 'visor_rivadavia', 'operativo'];
+        const ROL_LABEL: Record<string, string> = { admin: 'Admin', supervisor: 'Supervisor', inspector: 'Inspector', contribuidor: 'Operativo', visor_rivadavia: 'Visor Rivadavia', operativo: 'Operativo' };
 
         const grupos = MODULOS_ORDEN
           .map(modulo => ({
@@ -712,6 +715,7 @@ export function AdminPanel() {
                     <option value="comite">Comité de Análisis</option>
                     <option value="carpa">Carpa (Ventas)</option>
                   </select>
+                  {erroresForm.modulo && <p className="text-xs text-red-600 mt-1" data-testid="error-modulo">{erroresForm.modulo}</p>}
                 </div>
 
                 {formData.modulo === 'comite' && (
@@ -758,6 +762,7 @@ export function AdminPanel() {
                         <option value="operativo">Operativo</option>
                       )}
                     </select>
+                    {erroresForm.rol && <p className="text-xs text-red-600 mt-1" data-testid="error-rol">{erroresForm.rol}</p>}
                   </div>
                 )}
 
